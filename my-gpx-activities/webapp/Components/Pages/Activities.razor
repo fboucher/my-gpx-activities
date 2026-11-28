@@ -114,10 +114,11 @@ else
                             View
                         </MudButton>
                         <MudIconButton Icon="@Icons.Material.Filled.Delete"
-                                       Size="Size.Small"
                                        Color="Color.Error"
+                                       Size="Size.Small"
+                                       title="Delete activity"
                                        aria-label="Delete activity"
-                                       OnClick="@(() => HandleDeleteAsync(context.Item))" />
+                                       OnClick="@(() => DeleteActivityAsync(context.Item))" />
                     </MudStack>
                 </CellTemplate>
             </TemplateColumn>
@@ -186,6 +187,7 @@ else
 @inject webapp.Services.ActivityApiClient ActivityApiClient
 @inject NavigationManager NavigationManager
 @inject MudBlazor.IDialogService DialogService
+@inject MudBlazor.ISnackbar Snackbar
 
 @code {
     private List<webapp.Services.ActivitySummary>? activities;
@@ -201,13 +203,7 @@ else
             selectedIds.Remove(id);
     }
 
-    private void NavigateToMerge()
-    {
-        var ids = selectedIds.ToArray();
-        NavigationManager.NavigateTo($"/merge?a={ids[0]}&b={ids[1]}");
-    }
-
-    private async Task HandleDeleteAsync(webapp.Services.ActivitySummary activity)
+    private async Task DeleteActivityAsync(webapp.Services.ActivitySummary activity)
     {
         var confirmed = await DialogService.ShowMessageBox(
             "Delete Activity",
@@ -217,12 +213,22 @@ else
         if (confirmed != true) return;
 
         var deleted = await ActivityApiClient.DeleteActivityAsync(activity.Id);
-        if (deleted)
+        if (!deleted)
         {
-            ActivityStore.Remove(activity.Id);
-            activities = ActivityStore.Activities.OrderByDescending(a => a.StartDateTime).ToList();
-            StateHasChanged();
+            Snackbar.Add("Failed to delete the activity. Please try again.", Severity.Error);
+            return;
         }
+
+        ActivityStore.Remove(activity.Id);
+        selectedIds.Remove(activity.Id);
+        activities?.RemoveAll(a => a.Id == activity.Id);
+        Snackbar.Add("Activity deleted.", Severity.Success);
+    }
+
+    private void NavigateToMerge()
+    {
+        var ids = selectedIds.ToArray();
+        NavigationManager.NavigateTo($"/merge?a={ids[0]}&b={ids[1]}");
     }
 
     private IEnumerable<webapp.Services.ActivitySummary> FilteredActivities
