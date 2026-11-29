@@ -4,7 +4,7 @@ using my_gpx_activities.ApiService.Data;
 namespace my_gpx_activities.ApiService.Services;
 
 public record IntervalsSyncStatus(bool Configured, DateTime? LastSyncedAt, int LastCount);
-public record IntervalsSyncResult(int Fetched, int Upserted);
+public record IntervalsSyncResult(int Fetched, int Upserted, int ActivitiesImported, int ActivitiesSkipped);
 
 public class IntervalsSyncService(IServiceScopeFactory scopeFactory, IOptions<IntervalsIcuOptions> options)
 {
@@ -31,9 +31,11 @@ public class IntervalsSyncService(IServiceScopeFactory scopeFactory, IOptions<In
                     throw new InvalidDataException("Intervals.icu returned a wellness entry outside the requested range.");
                 await repository.UpsertAutomatedAsync(entry);
             }
+            var activities = await scope.ServiceProvider.GetRequiredService<IntervalsActivitySync>()
+                .SyncAsync(from, to, cancellationToken);
             _lastCount = entries.Count;
             _lastSyncedAt = DateTime.UtcNow;
-            return new IntervalsSyncResult(entries.Count, entries.Count);
+            return new IntervalsSyncResult(entries.Count, entries.Count, activities.Imported, activities.Skipped);
         }
         finally
         {

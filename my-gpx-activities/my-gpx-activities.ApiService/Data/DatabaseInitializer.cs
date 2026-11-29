@@ -70,12 +70,14 @@ public class DatabaseInitializer : IDatabaseInitializer
                     ALTER TABLE activities ADD COLUMN IF NOT EXISTS weather_data JSONB;
                     ALTER TABLE activities ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'Upload';
                     ALTER TABLE activities ADD COLUMN IF NOT EXISTS is_indoor BOOLEAN NOT NULL DEFAULT FALSE;
+                    ALTER TABLE activities ADD COLUMN IF NOT EXISTS external_id TEXT;
                     """);
 
                 // Create index on activities for faster queries
                 await connection.ExecuteAsync("""
                     CREATE INDEX IF NOT EXISTS idx_activities_start_date ON activities(start_date_time DESC);
                     CREATE INDEX IF NOT EXISTS idx_activities_activity_type ON activities(activity_type);
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_activities_external_id ON activities(external_id) WHERE external_id IS NOT NULL;
                     """);
 
                 await connection.ExecuteAsync("""

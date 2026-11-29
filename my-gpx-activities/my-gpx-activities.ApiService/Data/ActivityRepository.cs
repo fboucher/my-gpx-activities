@@ -27,6 +27,7 @@ public class ActivityRepository : IActivityRepository
                 activity_type,
                 source,
                 is_indoor,
+                external_id,
                 distance_meters,
                 elevation_gain_meters,
                 elevation_loss_meters,
@@ -57,6 +58,7 @@ public class ActivityRepository : IActivityRepository
                 activity_type,
                 source,
                 is_indoor,
+                external_id,
                 distance_meters,
                 elevation_gain_meters,
                 elevation_loss_meters,
@@ -87,6 +89,7 @@ public class ActivityRepository : IActivityRepository
                 activity_type,
                 source,
                 is_indoor,
+                external_id,
                 distance_meters,
                 elevation_gain_meters,
                 elevation_loss_meters,
@@ -105,6 +108,7 @@ public class ActivityRepository : IActivityRepository
                 @ActivityType,
                 @Source,
                 @IsIndoor,
+                @ExternalId,
                 @DistanceMeters,
                 @ElevationGainMeters,
                 @ElevationLossMeters,
@@ -126,6 +130,7 @@ public class ActivityRepository : IActivityRepository
                 activity.ActivityType,
                 activity.Source,
                 activity.IsIndoor,
+                activity.ExternalId,
                 activity.DistanceMeters,
                 activity.ElevationGainMeters,
                 activity.ElevationLossMeters,
@@ -153,6 +158,7 @@ public class ActivityRepository : IActivityRepository
                 activity_type = @ActivityType,
                 source = @Source,
                 is_indoor = @IsIndoor,
+                external_id = @ExternalId,
                 distance_meters = @DistanceMeters,
                 elevation_gain_meters = @ElevationGainMeters,
                 elevation_loss_meters = @ElevationLossMeters,
@@ -172,6 +178,7 @@ public class ActivityRepository : IActivityRepository
                 activity.ActivityType,
                 activity.Source,
                 activity.IsIndoor,
+                activity.ExternalId,
                 activity.DistanceMeters,
                 activity.ElevationGainMeters,
                 activity.ElevationLossMeters,
@@ -224,6 +231,7 @@ public class ActivityRepository : IActivityRepository
                 activity_type,
                 source,
                 is_indoor,
+                external_id,
                 distance_meters,
                 elevation_gain_meters,
                 elevation_loss_meters,
@@ -248,6 +256,19 @@ public class ActivityRepository : IActivityRepository
             new { Id = id });
 
         return rowsAffected > 0;
+    }
+
+    public async Task<bool> IsDuplicateAsync(string externalId, DateTime start, int durationSeconds)
+    {
+        await using var connection = await _connectionFactory.CreateConnectionAsync();
+        return await connection.ExecuteScalarAsync<bool>("""
+            SELECT EXISTS (
+                SELECT 1 FROM activities
+                WHERE external_id = @ExternalId OR
+                    (start_date_time BETWEEN @Start - INTERVAL '2 minutes' AND @Start + INTERVAL '2 minutes'
+                     AND ABS(EXTRACT(EPOCH FROM (end_date_time - start_date_time)) - @DurationSeconds) < 1)
+            )
+            """, new { ExternalId = externalId, Start = start, DurationSeconds = durationSeconds });
     }
 
     public async Task<IEnumerable<SportStatistics>> GetStatisticsBySportAsync()
@@ -523,6 +544,7 @@ public class ActivityRepository : IActivityRepository
             ActivityType = dto.Activity_Type,
             Source = dto.Source,
             IsIndoor = dto.Is_Indoor,
+            ExternalId = dto.External_Id,
             DistanceMeters = dto.Distance_Meters,
             ElevationGainMeters = dto.Elevation_Gain_Meters,
             ElevationLossMeters = dto.Elevation_Loss_Meters,
@@ -554,6 +576,7 @@ public class ActivityRepository : IActivityRepository
         public string Activity_Type { get; set; } = string.Empty;
         public string Source { get; set; } = "Upload";
         public bool Is_Indoor { get; set; }
+        public string? External_Id { get; set; }
         public double Distance_Meters { get; set; }
         public double Elevation_Gain_Meters { get; set; }
         public double Elevation_Loss_Meters { get; set; }
