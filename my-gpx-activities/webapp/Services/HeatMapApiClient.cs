@@ -16,9 +16,12 @@ public class HeatMapApiClient(IHttpClientFactory httpClientFactory)
         DateOnly? dateFrom,
         DateOnly? dateTo,
         IEnumerable<string>? sportTypes,
+        bool includeIndoor = false,
         CancellationToken cancellationToken = default)
     {
         var query = new List<string>();
+        if (includeIndoor)
+            query.Add("includeIndoor=true");
         if (dateFrom.HasValue)
             query.Add($"dateFrom={dateFrom.Value:yyyy-MM-dd}");
         if (dateTo.HasValue)

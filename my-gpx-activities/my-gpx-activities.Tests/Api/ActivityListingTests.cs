@@ -172,6 +172,96 @@ public class ActivityListingTests
     }
 
     [Test]
+    public async Task IntervalsSync_Unconfigured_ReportsStatusAndRejectsSync()
+    {
+        var client = _httpClient!;
+        var status = await client.GetFromJsonAsync<JsonElement>("/api/intervals/status");
+        Assert.That(status.GetProperty("configured").GetBoolean(), Is.False);
+        var response = await client.PostAsJsonAsync("/api/intervals/sync", new { });
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+    }
+
+    [Test]
+    public async Task IndoorActivity_CanBeReclassifiedAndFilteredFromHeatMap()
+    {
+        var client = _httpClient!;
+        var create = await client.PostAsJsonAsync("/api/activities/manual", new
+        {
+            activityType = "Indoor Cycling", startDateTime = "2026-01-02T10:00:00Z",
+            durationSeconds = 600, isIndoor = true
+        });
+        Assert.That(create.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+        var id = created.RootElement.GetProperty("id").GetGuid();
+        await using (var connection = new Npgsql.NpgsqlConnection(await _app!.GetConnectionStringAsync("gpxactivities")))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE activities SET track_coordinates_json = '[[45,-75],[46,-76]]'::jsonb, track_data_json = '[[45,-75,null,null,null]]'::jsonb WHERE id = @id";
+            command.Parameters.AddWithValue("id", id);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var hidden = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
+        var included = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap?includeIndoor=true");
+        Assert.That(hidden.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.False);
+        Assert.That(included.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
+        var weather = await client.GetAsync($"/api/activities/{id}/weather");
+        Assert.That(await weather.Content.ReadAsStringAsync(), Is.EqualTo("null").Or.Empty);
+
+        var patch = await client.PatchAsJsonAsync($"/api/activities/{id}", new { isIndoor = false });
+        Assert.That(patch.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var visible = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
+        Assert.That(visible.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
+    }
+
+    [Test]
+    public async Task Wellness_ManualWeightAndSync_PreservesManualWeightAndOtherMetrics()
+    {
+        var connectionString = await _app!.GetConnectionStringAsync("gpxactivities");
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create(connectionString!);
+        var repository = new WellnessRepository(new DatabaseConnectionFactory(dataSource));
+        var day = new DateOnly(2026, 1, 2);
+        await repository.UpsertAutomatedAsync(new DailyWellness
+        {
+            Date = day, WeightKg = 82, WeightSource = "IntervalsIcu", SleepSeconds = 21000, Steps = 3000
+        });
+        var response = await _httpClient!.PutAsJsonAsync("/api/wellness/2026-01-02/weight", new { WeightKg = 80.0 });
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        await repository.UpsertAutomatedAsync(new DailyWellness { Date = day, WeightKg = null, Steps = 4000 });
+        await repository.UpsertAutomatedAsync(new DailyWellness { Date = day, WeightKg = 90, WeightSource = "IntervalsIcu" });
+        var record = (await repository.GetRangeAsync(day, day)).Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(record.WeightKg, Is.EqualTo(80));
+            Assert.That(record.WeightSource, Is.EqualTo("Manual"));
+            Assert.That(record.SleepSeconds, Is.EqualTo(21000));
+            Assert.That(record.Steps, Is.EqualTo(4000));
+        });
+    }
+
+    [Test]
+    public async Task Wellness_Query_IncludesLookbackAndValidatesRequests()
+    {
+        var client = _httpClient!;
+        await client.PutAsJsonAsync("/api/wellness/2026-01-01/weight", new { WeightKg = 80.0 });
+        await client.PutAsJsonAsync("/api/wellness/2026-01-05/weight", new { WeightKg = 78.0 });
+        await client.PutAsJsonAsync("/api/wellness/2026-01-08/weight", new { WeightKg = 77.0 });
+        var result = await client.GetFromJsonAsync<JsonElement>("/api/wellness?from=2026-01-05&to=2026-01-08");
+        var entries = result.GetProperty("entries").EnumerateArray().ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(entries.Length, Is.EqualTo(2));
+            Assert.That(entries[0].GetProperty("movingAverage7dKg").GetDouble(), Is.EqualTo(79).Within(0.001));
+            Assert.That(entries[1].GetProperty("movingAverage7dKg").GetDouble(), Is.EqualTo(77.5).Within(0.001));
+            Assert.That(result.GetProperty("weeklyRateOfChangeKg").GetDouble(), Is.EqualTo(-7.0 / 3).Within(0.001));
+        });
+        Assert.That((await client.GetAsync("/api/wellness?from=2026-01-08&to=2026-01-05")).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await client.PutAsJsonAsync("/api/wellness/2026-01-05/weight", new { WeightKg = 0 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await client.PutAsJsonAsync("/api/wellness/invalid/weight", new { WeightKg = 70 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    }
+
+    [Test]
     public async Task ManualActivity_CreateAndRetrieve_PreservesNonGpsMetadata()
     {
         var cancellationToken = TestContext.CurrentContext.CancellationToken;
@@ -227,62 +317,6 @@ public class ActivityListingTests
             TestContext.CurrentContext.CancellationToken);
         var names = types.EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToArray();
         Assert.That(names, Does.Contain("Strength").And.Contain("Indoor Cycling"));
-    }
-
-    [Test]
-    public async Task IntervalsSync_Unconfigured_ReportsStatusAndRejectsSync()
-    {
-        var client = _httpClient!;
-        var status = await client.GetFromJsonAsync<JsonElement>("/api/intervals/status");
-        Assert.That(status.GetProperty("configured").GetBoolean(), Is.False);
-        var response = await client.PostAsJsonAsync("/api/intervals/sync", new { });
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
-    }
-
-    [Test]
-    public async Task Wellness_ManualWeightAndSync_PreservesManualWeightAndOtherMetrics()
-    {
-        var connectionString = await _app!.GetConnectionStringAsync("gpxactivities");
-        await using var dataSource = Npgsql.NpgsqlDataSource.Create(connectionString!);
-        var repository = new WellnessRepository(new DatabaseConnectionFactory(dataSource));
-        var day = new DateOnly(2026, 1, 2);
-        await repository.UpsertAutomatedAsync(new DailyWellness
-        {
-            Date = day, WeightKg = 82, WeightSource = "IntervalsIcu", SleepSeconds = 21000, Steps = 3000
-        });
-        var response = await _httpClient!.PutAsJsonAsync("/api/wellness/2026-01-02/weight", new { WeightKg = 80.0 });
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
-        await repository.UpsertAutomatedAsync(new DailyWellness { Date = day, WeightKg = null, Steps = 4000 });
-        await repository.UpsertAutomatedAsync(new DailyWellness { Date = day, WeightKg = 90, WeightSource = "IntervalsIcu" });
-        var record = (await repository.GetRangeAsync(day, day)).Single();
-        Assert.Multiple(() =>
-        {
-            Assert.That(record.WeightKg, Is.EqualTo(80));
-            Assert.That(record.WeightSource, Is.EqualTo("Manual"));
-            Assert.That(record.SleepSeconds, Is.EqualTo(21000));
-            Assert.That(record.Steps, Is.EqualTo(4000));
-        });
-    }
-
-    [Test]
-    public async Task Wellness_Query_IncludesLookbackAndValidatesRequests()
-    {
-        var client = _httpClient!;
-        await client.PutAsJsonAsync("/api/wellness/2026-01-01/weight", new { WeightKg = 80.0 });
-        await client.PutAsJsonAsync("/api/wellness/2026-01-05/weight", new { WeightKg = 78.0 });
-        await client.PutAsJsonAsync("/api/wellness/2026-01-08/weight", new { WeightKg = 77.0 });
-        var result = await client.GetFromJsonAsync<JsonElement>("/api/wellness?from=2026-01-05&to=2026-01-08");
-        var entries = result.GetProperty("entries").EnumerateArray().ToArray();
-        Assert.Multiple(() =>
-        {
-            Assert.That(entries.Length, Is.EqualTo(2));
-            Assert.That(entries[0].GetProperty("movingAverage7dKg").GetDouble(), Is.EqualTo(79).Within(0.001));
-            Assert.That(entries[1].GetProperty("movingAverage7dKg").GetDouble(), Is.EqualTo(77.5).Within(0.001));
-            Assert.That(result.GetProperty("weeklyRateOfChangeKg").GetDouble(), Is.EqualTo(-7.0 / 3).Within(0.001));
-        });
-        Assert.That((await client.GetAsync("/api/wellness?from=2026-01-08&to=2026-01-05")).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
-        Assert.That((await client.PutAsJsonAsync("/api/wellness/2026-01-05/weight", new { WeightKg = 0 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
-        Assert.That((await client.PutAsJsonAsync("/api/wellness/invalid/weight", new { WeightKg = 70 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
     }
 
     /// <summary>
