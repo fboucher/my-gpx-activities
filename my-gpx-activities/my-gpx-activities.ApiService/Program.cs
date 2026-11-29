@@ -29,6 +29,7 @@ builder.Services.AddHttpClient<IntervalsIcuClient>(client =>
     client.Timeout = TimeSpan.FromSeconds(30);
 });
 builder.Services.AddSingleton<IntervalsSyncService>();
+builder.Services.AddScoped<IntervalsActivitySync>();
 builder.Services.AddScoped<IActivityMetricsService, ActivityMetricsService>();
 builder.Services.AddScoped<IGpxParserService, GpxParserService>();
 builder.Services.AddScoped<IFitParserService, FitParserService>();
@@ -58,45 +59,10 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
-async Task PostImportProcessing(Guid activityId, string activityType, List<double?[]> pointsData,
+Task PostImportProcessing(Guid activityId, string activityType, List<double?[]> pointsData,
     IWeatherService weatherService, IBestSegmentService bestSegmentService, IActivityRepository activityRepository,
-    ILogger logger)
-{
-    try
-    {
-        var firstPoint = pointsData.FirstOrDefault(p => p.Length > 1 && p[0].HasValue && p[1].HasValue);
-        var storedActivity = await activityRepository.GetActivityByIdAsync(activityId);
-        if (storedActivity == null)
-            throw new InvalidOperationException($"Activity {activityId} no longer exists.");
-        if (firstPoint != null && !storedActivity.IsIndoor)
-        {
-            var ts = firstPoint.Length > 4 ? firstPoint[4] : null;
-            var timestamp = ts.HasValue
-                ? DateTimeOffset.FromUnixTimeMilliseconds((long)ts.Value).DateTime
-                : DateTime.UtcNow;
-            var weather = await weatherService.GetWeatherAsync(firstPoint[0]!.Value, firstPoint[1]!.Value, timestamp);
-            if (weather != null)
-            {
-                var weatherJson = JsonSerializer.Serialize(weather);
-                await activityRepository.UpdateWeatherDataAsync(activityId, weatherJson);
-            }
-        }
-
-        var segments = bestSegmentService.ComputeBestSegments(pointsData);
-        if (segments.Count > 0)
-        {
-            foreach (var segment in segments)
-                segment.ActivityId = activityId;
-            await activityRepository.SaveBestSegmentsAsync(segments);
-        }
-
-        await activityRepository.RecalculateRecordsAsync(activityType);
-    }
-    catch (Exception ex)
-    {
-        logger.LogWarning(ex, "Post-import processing (weather/segments/records) failed for activity {ActivityId}", activityId);
-    }
-}
+    ILogger logger) => ActivityPostProcessing.ProcessAsync(activityId, activityType, pointsData,
+        weatherService, bestSegmentService, activityRepository, logger);
 
 app.MapGet("/", () => "GPX Activities API is running. Use /api endpoints for activity management.");
 
@@ -757,6 +723,7 @@ app.MapGet("/api/activities", async (IActivityRepository repository) =>
         a.ActivityType,
         a.Source,
         a.IsIndoor,
+        a.ExternalId,
         a.DistanceMeters,
         a.ElevationGainMeters,
         a.ElevationLossMeters,
@@ -836,6 +803,7 @@ app.MapGet("/api/activities/{id}", async (Guid id, IActivityRepository repositor
         activity.ActivityType,
         activity.Source,
         activity.IsIndoor,
+        activity.ExternalId,
         activity.DistanceMeters,
         activity.ElevationGainMeters,
         activity.ElevationLossMeters,
@@ -874,6 +842,7 @@ app.MapPatch("/api/activities/{id}", async (Guid id, UpdateActivityRequest reque
         updated.ActivityType,
         updated.Source,
         updated.IsIndoor,
+        updated.ExternalId,
         updated.DistanceMeters,
         updated.ElevationGainMeters,
         updated.ElevationLossMeters,

@@ -5,6 +5,9 @@ using Aspire.Hosting;
 using Microsoft.Extensions.Logging;
 using my_gpx_activities.ApiService.Data;
 using my_gpx_activities.ApiService.Models;
+using my_gpx_activities.ApiService.Services;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace my_gpx_activities.Tests.Api;
 
@@ -62,6 +65,92 @@ public class ActivityListingTests
         if (_app != null)
             await _app.DisposeAsync();
         _httpClient?.Dispose();
+    }
+
+    [Test]
+    public async Task IntervalsActivities_ImportsFitAndMetadataAndSkipsBothDuplicateKinds()
+    {
+        var client = _httpClient!;
+        var prior = await client.PostAsJsonAsync("/api/activities/manual", new
+        {
+            activityType = "Walk", startDateTime = "2026-01-04T10:00:00Z", durationSeconds = 600, isIndoor = false
+        });
+        Assert.That(prior.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var fit = await File.ReadAllBytesAsync(Path.Combine(TestContext.CurrentContext.TestDirectory, "TestData", "Morning_Nordic_Ski_part_1_.fit"));
+        using var handler = new ActivitySyncHandler(fit);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://intervals.icu/api/v1/") };
+        var intervals = new IntervalsIcuClient(http, Options.Create(new IntervalsIcuOptions { AthleteId = "i1", ApiKey = "test-key" }));
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create((await _app!.GetConnectionStringAsync("gpxactivities"))!);
+        var factory = new DatabaseConnectionFactory(dataSource);
+        var types = new ActivityTypeRepository(factory);
+        var repository = new ActivityRepository(factory, types);
+        var weather = new CountingWeatherService();
+        var sync = new IntervalsActivitySync(intervals, repository, types, new FitParserService(),
+            new ActivityMetricsService(), new BestSegmentService(), weather, NullLogger<IntervalsActivitySync>.Instance);
+
+        var result = await sync.SyncAsync(new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 7), CancellationToken.None);
+        Assert.That(result, Is.EqualTo(new ActivitySyncCounts(2, 1)));
+        var all = (await repository.GetAllActivitiesAsync()).ToList();
+        var gps = all.Single(x => x.ExternalId == "intervals:gps");
+        var indoor = all.Single(x => x.ExternalId == "intervals:strength");
+        var points = JsonSerializer.Deserialize<List<double?[]>>(gps.TrackDataJson!)!;
+        var segments = (await repository.GetBestSegmentsByActivityIdAsync(gps.Id)).ToList();
+        var records = (await repository.GetAllRecordsAsync(gps.ActivityType)).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(gps.Source, Is.EqualTo("IntervalsIcu"));
+            Assert.That(gps.ActivityType, Is.EqualTo("Nordic Ski"));
+            Assert.That(gps.TrackPointCount, Is.GreaterThan(1));
+            Assert.That(gps.TrackCoordinatesJson, Is.Not.Null);
+            Assert.That(gps.TrackDataJson, Is.Not.Null);
+            Assert.That(points.Any(p => p[3].HasValue), Is.True, "Heart-rate samples must survive FIT import.");
+            Assert.That(points.Any(p => p[5].HasValue), Is.True, "Cadence samples must survive FIT import.");
+            Assert.That(gps.DistanceMeters, Is.GreaterThan(0));
+            Assert.That(segments, Is.Not.Empty);
+            Assert.That(records.Any(r => r.ActivityId == gps.Id), Is.True);
+            Assert.That(indoor.IsIndoor, Is.True);
+            Assert.That(indoor.ActivityType, Is.EqualTo("Strength"));
+            Assert.That(indoor.TrackPointCount, Is.Zero);
+            Assert.That(indoor.TrackDataJson, Is.Null);
+            Assert.That(weather.Calls, Is.EqualTo(1));
+        });
+        var second = await sync.SyncAsync(new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 7), CancellationToken.None);
+        Assert.That(second, Is.EqualTo(new ActivitySyncCounts(0, 3)));
+        Assert.That(handler.FileRequests, Is.EqualTo(1));
+    }
+
+    private sealed class CountingWeatherService : IWeatherService
+    {
+        public int Calls { get; private set; }
+        public Task<WeatherRecord?> GetWeatherAsync(double latitude, double longitude, DateTime timestamp, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult<WeatherRecord?>(null);
+        }
+    }
+
+    private sealed class ActivitySyncHandler(byte[] fit) : HttpMessageHandler
+    {
+        public int FileRequests { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/activities", StringComparison.Ordinal))
+            {
+                var json = """
+                    [
+                      {"id":"gps","name":"Ski","type":"NordicSki","start_date":"2026-01-02T10:00:00Z","elapsed_time":600,"file_type":"fit"},
+                      {"id":"strength","name":"Strength","type":"WeightTraining","start_date":"2026-01-03T10:00:00Z","elapsed_time":600,"file_type":"manual"},
+                      {"id":"duplicate","name":"Walk","type":"Walk","start_date":"2026-01-04T10:01:00Z","elapsed_time":600,"file_type":"manual"}
+                    ]
+                    """;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+            }
+            FileRequests++;
+            using var compressed = new MemoryStream();
+            await using (var gzip = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionLevel.Fastest, true))
+                await gzip.WriteAsync(fit, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(compressed.ToArray()) };
+        }
     }
 
     [Test]

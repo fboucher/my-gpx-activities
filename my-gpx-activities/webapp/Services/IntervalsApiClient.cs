@@ -6,7 +6,7 @@ public class IntervalsApiClient(IHttpClientFactory factory)
 {
     private readonly HttpClient _client = factory.CreateClient("ApiService");
     public record Status(bool Configured, DateTime? LastSyncedAt, int LastCount);
-    public record SyncResult(int Fetched, int Upserted);
+    public record SyncResult(int Fetched, int Upserted, int ActivitiesImported, int ActivitiesSkipped);
 
     public async Task<Status> GetStatusAsync() =>
         await _client.GetFromJsonAsync<Status>("/api/intervals/status")

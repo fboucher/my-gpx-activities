@@ -24,6 +24,8 @@ public class Activity
 
     public bool IsIndoor { get; set; }
 
+    public string? ExternalId { get; set; }
+
     public double DistanceMeters { get; set; }
 
     public double ElevationGainMeters { get; set; }

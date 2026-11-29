@@ -54,7 +54,7 @@
             var result = await Client.SyncAsync(from.HasValue ? DateOnly.FromDateTime(from.Value) : null,
                 to.HasValue ? DateOnly.FromDateTime(to.Value) : null);
             status = await Client.GetStatusAsync();
-            message = $"Synced {result.Upserted} wellness entries.";
+            message = $"Synced {result.Upserted} wellness entries; imported {result.ActivitiesImported} activities and skipped {result.ActivitiesSkipped}.";
             await Synced.InvokeAsync();
         }
         catch (HttpRequestException)
