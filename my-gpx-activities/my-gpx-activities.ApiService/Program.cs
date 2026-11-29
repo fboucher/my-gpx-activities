@@ -57,7 +57,10 @@ async Task PostImportProcessing(Guid activityId, string activityType, List<doubl
     try
     {
         var firstPoint = pointsData.FirstOrDefault(p => p.Length > 1 && p[0].HasValue && p[1].HasValue);
-        if (firstPoint != null)
+        var storedActivity = await activityRepository.GetActivityByIdAsync(activityId);
+        if (storedActivity == null)
+            throw new InvalidOperationException($"Activity {activityId} no longer exists.");
+        if (firstPoint != null && !storedActivity.IsIndoor)
         {
             var ts = firstPoint.Length > 4 ? firstPoint[4] : null;
             var timestamp = ts.HasValue
@@ -711,7 +714,7 @@ app.MapGet("/api/activities/{id}", async (Guid id, IActivityRepository repositor
     }
 
     // Lazy backfill weather data for activities imported before this feature
-    if (string.IsNullOrEmpty(activity.WeatherDataJson) && activity.TrackDataJson != null)
+    if (!activity.IsIndoor && string.IsNullOrEmpty(activity.WeatherDataJson) && activity.TrackDataJson != null)
     {
         try
         {
@@ -785,7 +788,7 @@ app.MapGet("/api/activities/{id}", async (Guid id, IActivityRepository repositor
 
 app.MapPatch("/api/activities/{id}", async (Guid id, UpdateActivityRequest request, IActivityRepository repository) =>
 {
-    var updated = await repository.UpdateActivityPartialAsync(id, request.Title, request.ActivityType);
+    var updated = await repository.UpdateActivityPartialAsync(id, request.Title, request.ActivityType, request.IsIndoor);
     if (updated == null) return Results.NotFound();
 
     List<double[]>? trackCoordinates = null;
@@ -848,13 +851,14 @@ app.MapGet("/api/activities/heatmap", async (
     IActivityRepository repository,
     DateOnly? dateFrom,
     DateOnly? dateTo,
-    string? sportTypes) =>
+    string? sportTypes,
+    bool? includeIndoor) =>
 {
     string[]? sportTypesArray = string.IsNullOrWhiteSpace(sportTypes)
         ? null
         : sportTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    var activities = await repository.GetActivitiesForHeatMapAsync(dateFrom, dateTo, sportTypesArray);
+    var activities = await repository.GetActivitiesForHeatMapAsync(dateFrom, dateTo, sportTypesArray, includeIndoor ?? false);
     return Results.Ok(activities);
 })
 .WithName("GetHeatMapActivities")
@@ -922,7 +926,7 @@ app.MapGet("/api/activities/{id}/weather", async (Guid id, IActivityRepository r
     }
 
     // Lazy fetch if missing
-    if (activity.TrackDataJson != null)
+    if (!activity.IsIndoor && activity.TrackDataJson != null)
     {
         var trackData = JsonSerializer.Deserialize<List<double?[]>>(activity.TrackDataJson);
         var firstPoint = trackData?.FirstOrDefault(p => p is { Length: > 1 } && p[0].HasValue && p[1].HasValue);
@@ -967,4 +971,4 @@ app.MapDefaultEndpoints();
 
 await app.RunAsync();
 
-public record UpdateActivityRequest(string? Title, string? ActivityType);
+public record UpdateActivityRequest(string? Title, string? ActivityType, bool? IsIndoor);
