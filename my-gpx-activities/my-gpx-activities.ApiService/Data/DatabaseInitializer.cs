@@ -68,6 +68,8 @@ public class DatabaseInitializer : IDatabaseInitializer
                 await connection.ExecuteAsync("""
                     ALTER TABLE activities ADD COLUMN IF NOT EXISTS track_data_json JSONB;
                     ALTER TABLE activities ADD COLUMN IF NOT EXISTS weather_data JSONB;
+                    ALTER TABLE activities ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'Upload';
+                    ALTER TABLE activities ADD COLUMN IF NOT EXISTS is_indoor BOOLEAN NOT NULL DEFAULT FALSE;
                     """);
 
                 // Create index on activities for faster queries
@@ -133,13 +135,7 @@ public class DatabaseInitializer : IDatabaseInitializer
                     CREATE INDEX IF NOT EXISTS idx_best_segments_activity_id ON activity_best_segments(activity_id);
                     """);
 
-                // Seed default activity types if none exist
-                var activityTypeCount = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM activity_types");
-                if (activityTypeCount == 0)
-                {
-                    _logger.LogInformation("Seeding default activity types...");
-                    await SeedDefaultActivityTypesAsync(connection);
-                }
+                await SeedDefaultActivityTypesAsync(connection);
 
                 _logger.LogInformation("Database schema initialized successfully");
                 return; // Success - exit the retry loop
@@ -168,7 +164,9 @@ public class DatabaseInitializer : IDatabaseInitializer
             new { Name = "Walk", Icon = "directions_walk", Color = "#FF9800", IsDefault = true },
             new { Name = "Cycle", Icon = "directions_bike", Color = "#9C27B0", IsDefault = true },
             new { Name = "Hike", Icon = "hiking", Color = "#795548", IsDefault = true },
-            new { Name = "Swim", Icon = "pool", Color = "#00BCD4", IsDefault = true }
+            new { Name = "Swim", Icon = "pool", Color = "#00BCD4", IsDefault = true },
+            new { Name = "Strength", Icon = "fitness_center", Color = "#E91E63", IsDefault = true },
+            new { Name = "Indoor Cycling", Icon = "directions_bike", Color = "#673AB7", IsDefault = true }
         };
 
         foreach (var activityType in defaultTypes)

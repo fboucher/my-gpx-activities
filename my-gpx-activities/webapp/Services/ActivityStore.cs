@@ -58,6 +58,8 @@ public class ActivitySummary
     public DateTime StartDateTime { get; set; }
     public DateTime EndDateTime { get; set; }
     public string ActivityType { get; set; } = string.Empty;
+    public string Source { get; set; } = "Upload";
+    public bool IsIndoor { get; set; }
     public double DistanceMeters { get; set; }
     public double ElevationGainMeters { get; set; }
     public double ElevationLossMeters { get; set; }

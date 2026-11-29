@@ -8,6 +8,9 @@ public class ActivityApiClient(IHttpClientFactory httpClientFactory)
 
     public record ActivityTypeDto(string Name, string Icon);
 
+    public record ManualActivityRequest(string ActivityType, DateTimeOffset StartDateTime,
+        int DurationSeconds, bool IsIndoor, string? Title);
+
     public record MergePreviewDto(
         Guid ActivityAId,
         Guid ActivityBId,
@@ -32,7 +35,7 @@ public class ActivityApiClient(IHttpClientFactory httpClientFactory)
         double MaxDurationSeconds,
         double TotalElevationGainMeters);
 
-    private record UpdateActivityRequest(string? Title, string? ActivityType);
+    private record UpdateActivityRequest(string? Title, string? ActivityType, bool? IsIndoor);
     private record MergeResponse(Guid Id);
 
     public async Task<List<ActivitySummary>> GetAllActivitiesAsync(CancellationToken cancellationToken = default)
@@ -59,9 +62,17 @@ public class ActivityApiClient(IHttpClientFactory httpClientFactory)
         return result ?? [];
     }
 
-    public async Task<ActivitySummary?> UpdateActivityAsync(Guid id, string? title, string? activityType, CancellationToken cancellationToken = default)
+    public async Task<ActivitySummary> CreateManualActivityAsync(ManualActivityRequest request, CancellationToken cancellationToken = default)
     {
-        var request = new UpdateActivityRequest(title, activityType);
+        using var response = await _client.PostAsJsonAsync("/api/activities/manual", request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<ActivitySummary>(cancellationToken)
+            ?? throw new InvalidOperationException("The activity service returned an empty response.");
+    }
+
+    public async Task<ActivitySummary?> UpdateActivityAsync(Guid id, string? title, string? activityType, bool? isIndoor, CancellationToken cancellationToken = default)
+    {
+        var request = new UpdateActivityRequest(title, activityType, isIndoor);
         var response = await _client.PatchAsJsonAsync($"/api/activities/{id}", request, cancellationToken);
         if (!response.IsSuccessStatusCode) return null;
         return await response.Content.ReadFromJsonAsync<ActivitySummary>(cancellationToken);

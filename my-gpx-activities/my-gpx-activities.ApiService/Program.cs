@@ -65,7 +65,10 @@ async Task PostImportProcessing(Guid activityId, string activityType, List<doubl
     try
     {
         var firstPoint = pointsData.FirstOrDefault(p => p.Length > 1 && p[0].HasValue && p[1].HasValue);
-        if (firstPoint != null)
+        var storedActivity = await activityRepository.GetActivityByIdAsync(activityId);
+        if (storedActivity == null)
+            throw new InvalidOperationException($"Activity {activityId} no longer exists.");
+        if (firstPoint != null && !storedActivity.IsIndoor)
         {
             var ts = firstPoint.Length > 4 ? firstPoint[4] : null;
             var timestamp = ts.HasValue
@@ -161,6 +164,61 @@ app.MapGet("/api/activity-types", async (IActivityTypeRepository repository) =>
     return Results.Ok(activityTypes);
 })
 .WithName("GetActivityTypes");
+
+app.MapPost("/api/activities/manual", async (ManualActivityRequest request, IActivityRepository repository,
+    IActivityTypeRepository typeRepository) =>
+{
+    var typeName = request.ActivityType?.Trim();
+    var title = request.Title?.Trim();
+    if (string.IsNullOrEmpty(typeName) || typeName.Length > 50 ||
+        request.StartDateTime is null || request.StartDateTime == DateTimeOffset.MinValue ||
+        request.DurationSeconds <= 0 || title?.Length > 200 ||
+        request.StartDateTime.Value.UtcDateTime > DateTime.MaxValue.AddSeconds(-request.DurationSeconds))
+    {
+        return Results.BadRequest("A valid activity type, start date, and positive duration are required.");
+    }
+
+    var existingType = await typeRepository.GetActivityTypeByNameAsync(typeName);
+    if (existingType == null)
+    {
+        await typeRepository.CreateActivityTypeAsync(new ActivityType
+        {
+            Name = typeName,
+            Icon = "directions_run",
+            Color = "#888888"
+        });
+    }
+
+    var start = request.StartDateTime.Value.UtcDateTime;
+    var activity = new Activity
+    {
+        Title = string.IsNullOrWhiteSpace(title) ? $"{typeName} {start:yyyy-MM-dd}" : title,
+        ActivityType = existingType?.Name ?? typeName,
+        StartDateTime = start,
+        EndDateTime = start.AddSeconds(request.DurationSeconds),
+        Source = "Manual",
+        IsIndoor = request.IsIndoor
+    };
+    await repository.CreateActivityAsync(activity);
+    try
+    {
+        await repository.RecalculateRecordsAsync(activity.ActivityType);
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning(ex, "Record calculation failed for manual activity {ActivityId}", activity.Id);
+    }
+    return Results.Created($"/api/activities/{activity.Id}", new
+    {
+        activity.Id, activity.Title, activity.StartDateTime, activity.EndDateTime,
+        activity.ActivityType, activity.Source, activity.IsIndoor,
+        activity.DistanceMeters, activity.ElevationGainMeters, activity.ElevationLossMeters,
+        activity.AverageSpeedMs, activity.MaxSpeedMs, TrackPoints = activity.TrackPointCount,
+        activity.CreatedAt, TrackCoordinates = (double[][]?)null, TrackData = (double?[][]?)null
+    });
+})
+.WithName("CreateManualActivity")
+.WithDescription("Create an activity without GPS data");
 
 app.MapPost("/api/activities/import", async (HttpRequest request, IGpxParserService gpxParser, IFitParserService fitParser,
     IActivityMetricsService metricsService, IActivityRepository activityRepository, IWeatherService weatherService, IBestSegmentService bestSegmentService) =>
@@ -697,6 +755,8 @@ app.MapGet("/api/activities", async (IActivityRepository repository) =>
         a.StartDateTime,
         a.EndDateTime,
         a.ActivityType,
+        a.Source,
+        a.IsIndoor,
         a.DistanceMeters,
         a.ElevationGainMeters,
         a.ElevationLossMeters,
@@ -720,7 +780,7 @@ app.MapGet("/api/activities/{id}", async (Guid id, IActivityRepository repositor
     }
 
     // Lazy backfill weather data for activities imported before this feature
-    if (string.IsNullOrEmpty(activity.WeatherDataJson) && activity.TrackDataJson != null)
+    if (!activity.IsIndoor && string.IsNullOrEmpty(activity.WeatherDataJson) && activity.TrackDataJson != null)
     {
         try
         {
@@ -774,6 +834,8 @@ app.MapGet("/api/activities/{id}", async (Guid id, IActivityRepository repositor
         activity.StartDateTime,
         activity.EndDateTime,
         activity.ActivityType,
+        activity.Source,
+        activity.IsIndoor,
         activity.DistanceMeters,
         activity.ElevationGainMeters,
         activity.ElevationLossMeters,
@@ -792,7 +854,7 @@ app.MapGet("/api/activities/{id}", async (Guid id, IActivityRepository repositor
 
 app.MapPatch("/api/activities/{id}", async (Guid id, UpdateActivityRequest request, IActivityRepository repository) =>
 {
-    var updated = await repository.UpdateActivityPartialAsync(id, request.Title, request.ActivityType);
+    var updated = await repository.UpdateActivityPartialAsync(id, request.Title, request.ActivityType, request.IsIndoor);
     if (updated == null) return Results.NotFound();
 
     List<double[]>? trackCoordinates = null;
@@ -810,6 +872,8 @@ app.MapPatch("/api/activities/{id}", async (Guid id, UpdateActivityRequest reque
         updated.StartDateTime,
         updated.EndDateTime,
         updated.ActivityType,
+        updated.Source,
+        updated.IsIndoor,
         updated.DistanceMeters,
         updated.ElevationGainMeters,
         updated.ElevationLossMeters,
@@ -853,13 +917,14 @@ app.MapGet("/api/activities/heatmap", async (
     IActivityRepository repository,
     DateOnly? dateFrom,
     DateOnly? dateTo,
-    string? sportTypes) =>
+    string? sportTypes,
+    bool? includeIndoor) =>
 {
     string[]? sportTypesArray = string.IsNullOrWhiteSpace(sportTypes)
         ? null
         : sportTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    var activities = await repository.GetActivitiesForHeatMapAsync(dateFrom, dateTo, sportTypesArray);
+    var activities = await repository.GetActivitiesForHeatMapAsync(dateFrom, dateTo, sportTypesArray, includeIndoor ?? false);
     return Results.Ok(activities);
 })
 .WithName("GetHeatMapActivities")
@@ -927,7 +992,7 @@ app.MapGet("/api/activities/{id}/weather", async (Guid id, IActivityRepository r
     }
 
     // Lazy fetch if missing
-    if (activity.TrackDataJson != null)
+    if (!activity.IsIndoor && activity.TrackDataJson != null)
     {
         var trackData = JsonSerializer.Deserialize<List<double?[]>>(activity.TrackDataJson);
         var firstPoint = trackData?.FirstOrDefault(p => p is { Length: > 1 } && p[0].HasValue && p[1].HasValue);
@@ -972,5 +1037,5 @@ app.MapDefaultEndpoints();
 
 await app.RunAsync();
 
-public record UpdateActivityRequest(string? Title, string? ActivityType);
+public record UpdateActivityRequest(string? Title, string? ActivityType, bool? IsIndoor);
 public record IntervalsSyncRequest(DateOnly? From, DateOnly? To);
