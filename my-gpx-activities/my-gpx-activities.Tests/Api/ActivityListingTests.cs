@@ -65,6 +65,80 @@ public class ActivityListingTests
     }
 
     [Test]
+    public async Task WeeklyGoals_DefaultsAreSeededOnceWhenSchemaIsReinitialized()
+    {
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create((await _app!.GetConnectionStringAsync("gpxactivities"))!);
+        var initializer = new DatabaseInitializer(new DatabaseConnectionFactory(dataSource),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DatabaseInitializer>.Instance);
+        await initializer.InitializeAsync();
+        await initializer.InitializeAsync();
+        var goals = await _httpClient!.GetFromJsonAsync<JsonElement>("/api/weekly-goals");
+        var names = goals.EnumerateArray().Select(g => g.GetProperty("name").GetString()).ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(names.Count(n => n == "Strength"), Is.EqualTo(1));
+            Assert.That(names.Count(n => n == "Cycling"), Is.EqualTo(1));
+            Assert.That(names.Count(n => n == "Walks / Cardio"), Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task WeeklyGoals_CrudAndSummary_CountOnlyActivitiesInMondaySundayWeek()
+    {
+        var client = _httpClient!;
+        var create = await client.PostAsJsonAsync("/api/weekly-goals", new
+        {
+            name = "Test cycling", targetSessions = 2,
+            activityTypes = new[] { "Cycle", "Indoor Cycling" }, sortOrder = 20
+        });
+        Assert.That(create.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+        var goalId = created.RootElement.GetProperty("id").GetGuid();
+        try
+        {
+            foreach (var date in new[] { "2026-01-05T10:00:00Z", "2026-01-11T10:00:00Z", "2026-01-12T10:00:00Z" })
+            {
+                var response = await client.PostAsJsonAsync("/api/activities/manual", new
+                {
+                    activityType = date.Contains("11") ? "Indoor Cycling" : "Cycle",
+                    startDateTime = date, durationSeconds = 600, isIndoor = false
+                });
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+            }
+            await using (var connection = new Npgsql.NpgsqlConnection(await _app!.GetConnectionStringAsync("gpxactivities")))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "INSERT INTO daily_wellness(date, steps) VALUES ('2026-01-05', 2000), ('2026-01-11', 4000)";
+                await command.ExecuteNonQueryAsync();
+            }
+            var summary = await client.GetFromJsonAsync<JsonElement>("/api/weekly-summary?weekOf=2026-01-11");
+            var goal = summary.GetProperty("goals").EnumerateArray()
+                .Single(x => x.GetProperty("goal").GetProperty("id").GetGuid() == goalId);
+            Assert.Multiple(() =>
+            {
+                Assert.That(summary.GetProperty("weekStart").GetString(), Is.EqualTo("2026-01-05"));
+                Assert.That(summary.GetProperty("weekEnd").GetString(), Is.EqualTo("2026-01-11"));
+                Assert.That(summary.GetProperty("averageSteps").GetDouble(), Is.EqualTo(3000));
+                Assert.That(goal.GetProperty("completedSessions").GetInt32(), Is.EqualTo(2));
+            });
+            var update = await client.PutAsJsonAsync($"/api/weekly-goals/{goalId}", new
+            {
+                name = "Updated", targetSessions = 4, activityTypes = new[] { "Walk" }, sortOrder = 1
+            });
+            Assert.That(update.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That((await client.PostAsJsonAsync("/api/weekly-goals", new
+            {
+                name = "Invalid", targetSessions = 0, activityTypes = new[] { "Walk" }, sortOrder = 0
+            })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        }
+        finally
+        {
+            Assert.That((await client.DeleteAsync($"/api/weekly-goals/{goalId}")).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        }
+    }
+
+    [Test]
     public async Task ManualActivity_CreateAndRetrieve_PreservesNonGpsMetadata()
     {
         var cancellationToken = TestContext.CurrentContext.CancellationToken;
