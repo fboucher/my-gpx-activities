@@ -15,6 +15,7 @@ A .NET 10 Aspire application for managing personal GPX files. Upload, view, and 
 ## Features
 
 - Upload GPX files for GPS activities
+- Quick-log activities without GPS from My Activities (start time is entered in UTC)
 - View activity details and analytics  
 - Interactive maps showing routes
 - Heart rate and cadence data support with FIT file merging

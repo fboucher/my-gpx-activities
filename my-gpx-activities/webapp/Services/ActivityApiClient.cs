@@ -8,6 +8,9 @@ public class ActivityApiClient(IHttpClientFactory httpClientFactory)
 
     public record ActivityTypeDto(string Name, string Icon);
 
+    public record ManualActivityRequest(string ActivityType, DateTimeOffset StartDateTime,
+        int DurationSeconds, bool IsIndoor, string? Title);
+
     public record MergePreviewDto(
         Guid ActivityAId,
         Guid ActivityBId,
@@ -57,6 +60,14 @@ public class ActivityApiClient(IHttpClientFactory httpClientFactory)
     {
         var result = await _client.GetFromJsonAsync<List<ActivityTypeDto>>("/api/activity-types", cancellationToken);
         return result ?? [];
+    }
+
+    public async Task<ActivitySummary> CreateManualActivityAsync(ManualActivityRequest request, CancellationToken cancellationToken = default)
+    {
+        using var response = await _client.PostAsJsonAsync("/api/activities/manual", request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<ActivitySummary>(cancellationToken)
+            ?? throw new InvalidOperationException("The activity service returned an empty response.");
     }
 
     public async Task<ActivitySummary?> UpdateActivityAsync(Guid id, string? title, string? activityType, CancellationToken cancellationToken = default)
