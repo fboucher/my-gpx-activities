@@ -110,6 +110,64 @@ public class ActivityListingTests
         Assert.That((await client.PutAsJsonAsync("/api/wellness/invalid/weight", new { WeightKg = 70 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
     }
 
+    [Test]
+    public async Task ManualActivity_CreateAndRetrieve_PreservesNonGpsMetadata()
+    {
+        var cancellationToken = TestContext.CurrentContext.CancellationToken;
+        var response = await _httpClient!.PostAsJsonAsync("/api/activities/manual", new
+        {
+            activityType = "Strength",
+            startDateTime = "2026-04-01T10:00:00Z",
+            durationSeconds = 1800,
+            isIndoor = true
+        }, cancellationToken);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        using var created = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        var id = created.RootElement.GetProperty("id").GetGuid();
+        Assert.That(response.Headers.Location?.OriginalString, Is.EqualTo($"/api/activities/{id}"));
+
+        var detail = await _httpClient!.GetFromJsonAsync<JsonElement>($"/api/activities/{id}", cancellationToken);
+        Assert.Multiple(() =>
+        {
+            Assert.That(detail.GetProperty("source").GetString(), Is.EqualTo("Manual"));
+            Assert.That(detail.GetProperty("isIndoor").GetBoolean(), Is.True);
+            Assert.That(detail.GetProperty("trackPoints").GetInt32(), Is.Zero);
+            Assert.That(detail.GetProperty("trackCoordinates").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(detail.GetProperty("trackData").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(detail.GetProperty("endDateTime").GetDateTime() - detail.GetProperty("startDateTime").GetDateTime(),
+                Is.EqualTo(TimeSpan.FromMinutes(30)));
+        });
+
+        var activities = await _httpClient!.GetFromJsonAsync<JsonElement>("/api/activities", cancellationToken);
+        var listed = activities.EnumerateArray().Single(a => a.GetProperty("id").GetGuid() == id);
+        Assert.That(listed.GetProperty("source").GetString(), Is.EqualTo("Manual"));
+        Assert.That(listed.GetProperty("isIndoor").GetBoolean(), Is.True);
+    }
+
+    [TestCase("", "2026-04-01T10:00:00Z", 1800)]
+    [TestCase("Strength", "2026-04-01T10:00:00Z", 0)]
+    [TestCase("Strength", null, 1800)]
+    public async Task ManualActivity_InvalidInput_ReturnsBadRequest(string type, string? start, int duration)
+    {
+        var response = await _httpClient!.PostAsJsonAsync("/api/activities/manual", new
+        {
+            activityType = type,
+            startDateTime = start,
+            durationSeconds = duration
+        }, TestContext.CurrentContext.CancellationToken);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    }
+
+    [Test]
+    public async Task ActivityTypes_IncludeManualWorkoutDefaults()
+    {
+        var types = await _httpClient!.GetFromJsonAsync<JsonElement>("/api/activity-types",
+            TestContext.CurrentContext.CancellationToken);
+        var names = types.EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToArray();
+        Assert.That(names, Does.Contain("Strength").And.Contain("Indoor Cycling"));
+    }
+
     /// <summary>
     /// Tests that GET /api/activities returns 200 OK with a JSON array.
     /// The array may be empty or non-empty depending on database state.
