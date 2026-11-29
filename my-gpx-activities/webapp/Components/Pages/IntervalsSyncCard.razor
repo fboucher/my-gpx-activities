@@ -1,0 +1,66 @@
+@using webapp.Services
+@inject IntervalsApiClient Client
+
+<MudCard Class="mb-4">
+    <MudCardHeader><CardHeaderContent><MudText Typo="Typo.h5">Intervals.icu Sync</MudText></CardHeaderContent></MudCardHeader>
+    <MudCardContent>
+        @if (error != null)
+        {
+            <MudAlert Severity="Severity.Error">@error</MudAlert>
+        }
+        @if (status is { Configured: false })
+        {
+            <MudAlert Severity="Severity.Info">Configure IntervalsIcu:AthleteId and IntervalsIcu:ApiKey in application settings or environment variables.</MudAlert>
+        }
+        else if (status is { Configured: true })
+        {
+            <MudText>Last synced: @(status.LastSyncedAt?.ToString("u") ?? "Never")</MudText>
+            <MudStack Row="true">
+                <MudDatePicker @bind-Date="from" Label="From (optional)" Clearable="true" />
+                <MudDatePicker @bind-Date="to" Label="To (optional)" Clearable="true" />
+                <MudButton Color="Color.Primary" OnClick="SyncAsync" Disabled="@busy">Sync Now</MudButton>
+            </MudStack>
+            @if (message != null) { <MudText>@message</MudText> }
+        }
+    </MudCardContent>
+</MudCard>
+
+@code {
+    [Parameter] public EventCallback Synced { get; set; }
+    private IntervalsApiClient.Status? status;
+    private DateTime? from;
+    private DateTime? to;
+    private string? error;
+    private string? message;
+    private bool busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { status = await Client.GetStatusAsync(); }
+        catch (HttpRequestException) { error = "Could not load Intervals.icu sync status."; }
+    }
+
+    private async Task SyncAsync()
+    {
+        if (from.HasValue && to.HasValue && from.Value.Date > to.Value.Date)
+        {
+            error = "The start date must not be later than the end date.";
+            return;
+        }
+        busy = true;
+        error = null;
+        try
+        {
+            var result = await Client.SyncAsync(from.HasValue ? DateOnly.FromDateTime(from.Value) : null,
+                to.HasValue ? DateOnly.FromDateTime(to.Value) : null);
+            status = await Client.GetStatusAsync();
+            message = $"Synced {result.Upserted} wellness entries.";
+            await Synced.InvokeAsync();
+        }
+        catch (HttpRequestException)
+        {
+            error = "Sync failed. Check your date range, credentials, and network connection.";
+        }
+        finally { busy = false; }
+    }
+}

@@ -37,6 +37,7 @@ builder.Services.AddSingleton<ActivityStore>();
 builder.Services.AddTransient<HeatMapApiClient>();
 builder.Services.AddTransient<ActivityApiClient>();
 builder.Services.AddTransient<WellnessApiClient>();
+builder.Services.AddTransient<IntervalsApiClient>();
 
 // Add services to the container.
 builder.Services.AddRazorComponents()
