@@ -2,7 +2,8 @@
 
 <PageTitle>GPX Activities - Home</PageTitle>
 
-<WeightTrendCard />
+<IntervalsSyncCard Synced="OnSynced" />
+<WeightTrendCard @key="wellnessVersion" />
 
 <MudText Typo="Typo.h3" GutterBottom="true">Welcome to GPX Activities</MudText>
 <MudText Class="mb-8">
@@ -87,3 +88,8 @@
         <strong>GPX Features:</strong> Distance calculation, elevation analysis, speed metrics, heart rate data, and interactive route visualization.
     </MudText>
 </MudAlert>
+
+@code {
+    private int wellnessVersion;
+    private void OnSynced() => wellnessVersion++;
+}
