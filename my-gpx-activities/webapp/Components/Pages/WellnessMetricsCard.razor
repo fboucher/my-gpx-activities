@@ -1,0 +1,87 @@
+@using webapp.Services
+@implements IAsyncDisposable
+@inject WellnessApiClient Client
+@inject IJSRuntime JS
+
+<MudCard Class="mb-4">
+    <MudCardHeader><CardHeaderContent><MudText Typo="Typo.h5">Resting HR &amp; HRV</MudText></CardHeaderContent></MudCardHeader>
+    <MudCardContent>
+        @if (error != null)
+        {
+            <MudAlert Severity="Severity.Error">@error</MudAlert>
+        }
+        else if (trend == null)
+        {
+            <MudProgressCircular Indeterminate="true" />
+        }
+        else if (!HasHeartData)
+        {
+            <MudText>No resting heart rate or HRV data in this timeframe.</MudText>
+        }
+        else
+        {
+            <div style="height: 280px"><canvas id="wellness-heart-chart"></canvas></div>
+        }
+    </MudCardContent>
+</MudCard>
+@if (trend != null && HasSleepData)
+{
+    <MudCard Class="mb-4">
+        <MudCardHeader><CardHeaderContent><MudText Typo="Typo.h5">Sleep</MudText></CardHeaderContent></MudCardHeader>
+        <MudCardContent>
+            <div style="height: 280px"><canvas id="wellness-sleep-chart"></canvas></div>
+            <MudText Typo="Typo.caption">Reference: 6 hours</MudText>
+        </MudCardContent>
+    </MudCard>
+}
+
+@code {
+    [Parameter] public DateOnly From { get; set; }
+    [Parameter] public DateOnly To { get; set; }
+    private WellnessApiClient.Trend? trend;
+    private string? error;
+    private bool chartDirty;
+    private int requestVersion;
+    private bool HasHeartData => trend?.Entries.Any(x => x.Wellness.RestingHr.HasValue || x.Wellness.Hrv.HasValue) == true;
+    private bool HasSleepData => trend?.Entries.Any(x => x.Wellness.SleepSeconds.HasValue) == true;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var version = ++requestVersion;
+        var from = From;
+        var to = To;
+        trend = null;
+        try
+        {
+            error = null;
+            var result = await Client.GetTrendAsync(from, to);
+            if (version != requestVersion) return;
+            trend = result;
+        }
+        catch (HttpRequestException)
+        {
+            if (version != requestVersion) return;
+            trend = null;
+            error = "Could not load wellness trends.";
+        }
+        chartDirty = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!chartDirty) return;
+        chartDirty = false;
+        var records = trend?.Entries.Select(x => x.Wellness).ToList() ?? [];
+        await JS.InvokeVoidAsync("renderWellnessCharts",
+            records.Select(x => x.Date.ToString("yyyy-MM-dd")).ToArray(),
+            records.Select(x => x.RestingHr).ToArray(),
+            records.Select(x => x.Hrv).ToArray(),
+            records.Select(x => x.SleepSeconds / 3600.0).ToArray());
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await JS.InvokeVoidAsync("destroyWellnessCharts"); }
+        catch (JSDisconnectedException) { }
+    }
+}

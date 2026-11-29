@@ -1,0 +1,116 @@
+@using webapp.Services
+@inject WeeklyRhythmApiClient Client
+@inject ActivityApiClient ActivityClient
+@inject IDialogService DialogService
+
+<MudDialog>
+    <DialogContent>
+        @if (error != null) { <MudAlert Severity="Severity.Error" Class="mb-3">@error</MudAlert> }
+        @foreach (var goal in goals)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center">
+                <MudText Class="flex-grow-1">@goal.Name (@goal.TargetSessions/week)</MudText>
+                <MudButton OnClick="@(() => Edit(goal))">Edit</MudButton>
+                <MudButton Color="Color.Error" OnClick="@(() => DeleteAsync(goal))">Delete</MudButton>
+            </MudStack>
+        }
+        <MudDivider Class="my-3" />
+        <MudText Typo="Typo.h6">@(editingId.HasValue ? "Edit goal" : "Add goal")</MudText>
+        <MudTextField T="string" @bind-Value="name" Label="Name" MaxLength="100" />
+        <MudNumericField T="int" @bind-Value="target" Label="Sessions per week" Min="1" />
+        <MudNumericField T="int" @bind-Value="sortOrder" Label="Sort order" />
+        <MudText Class="mt-3">Activity types</MudText>
+        @foreach (var type in activityTypes)
+        {
+            var typeName = type.Name;
+            <MudCheckBox T="bool" Value="@selected.Contains(typeName)"
+                         ValueChanged="@((bool value) => SelectType(typeName, value))" Label="@typeName" />
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Reset">Clear</MudButton>
+        <MudButton OnClick="SaveAsync" Color="Color.Primary" Disabled="@busy">Save goal</MudButton>
+        <MudButton OnClick="Close">Done</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    private List<WeeklyRhythmApiClient.Goal> goals = [];
+    private List<ActivityApiClient.ActivityTypeDto> activityTypes = [];
+    private readonly HashSet<string> selected = new(StringComparer.OrdinalIgnoreCase);
+    private Guid? editingId;
+    private string name = string.Empty;
+    private int target = 1;
+    private int sortOrder;
+    private bool busy;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            activityTypes = await ActivityClient.GetActivityTypesAsync();
+            goals = await Client.GetGoalsAsync();
+        }
+        catch (HttpRequestException) { error = "Could not load goals or activity types."; }
+    }
+
+    private void SelectType(string type, bool value)
+    {
+        if (value) selected.Add(type); else selected.Remove(type);
+    }
+
+    private void Edit(WeeklyRhythmApiClient.Goal goal)
+    {
+        editingId = goal.Id;
+        name = goal.Name;
+        target = goal.TargetSessions;
+        sortOrder = goal.SortOrder;
+        selected.Clear();
+        selected.UnionWith(goal.ActivityTypes);
+        error = null;
+    }
+
+    private void Reset()
+    {
+        editingId = null;
+        name = string.Empty;
+        target = 1;
+        sortOrder = 0;
+        selected.Clear();
+        error = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(name) || target <= 0 || selected.Count == 0)
+        {
+            error = "Enter a name, positive target and at least one activity type.";
+            return;
+        }
+        busy = true;
+        try
+        {
+            await Client.SaveAsync(editingId, new(name.Trim(), target, selected.ToArray(), sortOrder));
+            goals = await Client.GetGoalsAsync();
+            Reset();
+        }
+        catch (HttpRequestException) { error = "Could not save this goal."; }
+        finally { busy = false; }
+    }
+
+    private async Task DeleteAsync(WeeklyRhythmApiClient.Goal goal)
+    {
+        if (await DialogService.ShowMessageBox("Delete goal", $"Delete {goal.Name}?", yesText: "Delete", cancelText: "Cancel") != true) return;
+        try
+        {
+            await Client.DeleteAsync(goal.Id);
+            goals = await Client.GetGoalsAsync();
+            if (editingId == goal.Id) Reset();
+        }
+        catch (HttpRequestException) { error = "Could not delete this goal."; }
+    }
+
+    private void Close() => MudDialog.Close();
+}

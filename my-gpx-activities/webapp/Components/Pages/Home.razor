@@ -1,95 +1,50 @@
 @page "/"
+@inject IDialogService DialogService
 
-<PageTitle>GPX Activities - Home</PageTitle>
+<PageTitle>Training Dashboard</PageTitle>
 
-<IntervalsSyncCard Synced="OnSynced" />
-<WeightTrendCard @key="wellnessVersion" />
+<MudText Typo="Typo.h3" GutterBottom="true">Training Dashboard</MudText>
+<MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-4">
+    <IntervalsSyncAction Synced="RefreshDashboard" />
+    <MudButton Variant="Variant.Outlined" OnClick="LogWeightAsync">Log Weight</MudButton>
+    <MudButton Variant="Variant.Outlined" OnClick="QuickLogAsync">Quick Log Activity</MudButton>
+    <MudButton Variant="Variant.Outlined" Href="/import">Import File</MudButton>
+</MudStack>
 
-<MudText Typo="Typo.h3" GutterBottom="true">Welcome to GPX Activities</MudText>
-<MudText Class="mb-8">
-    Track and analyze your GPS fitness activities. Upload GPX files from your favorite fitness devices and view detailed analytics, routes on interactive maps, and performance metrics.
-</MudText>
-
-<MudGrid Class="mb-8">
-    <MudItem xs="12" md="4">
-        <MudCard Class="pa-4 h-100">
-            <MudCardHeader>
-                <CardHeaderContent>
-                    <MudIcon Icon="@Icons.Material.Filled.CloudUpload" Size="Size.Large" Color="Color.Primary" />
-                    <MudText Typo="Typo.h6">Import Activities</MudText>
-                </CardHeaderContent>
-            </MudCardHeader>
-            <MudCardContent>
-                <MudText Typo="Typo.body2" Class="mb-4">
-                    Upload your GPX or FIT files from Garmin, Strava, or any fitness device to start tracking your activities.
-                </MudText>
-                <MudButton Variant="Variant.Filled"
-                          Color="Color.Primary"
-                          StartIcon="@Icons.Material.Filled.CloudUpload"
-                          Href="/import"
-                          FullWidth="true">
-                    Import File
-                </MudButton>
-            </MudCardContent>
-        </MudCard>
-    </MudItem>
-
-    <MudItem xs="12" md="4">
-        <MudCard Class="pa-4 h-100">
-            <MudCardHeader>
-                <CardHeaderContent>
-                    <MudIcon Icon="@Icons.Material.Filled.List" Size="Size.Large" Color="Color.Success" />
-                    <MudText Typo="Typo.h6">View Activities</MudText>
-                </CardHeaderContent>
-            </MudCardHeader>
-            <MudCardContent>
-                <MudText Typo="Typo.body2" Class="mb-4">
-                    Browse all your activities with detailed metrics including distance, elevation, speed, and duration.
-                </MudText>
-                <MudButton Variant="Variant.Filled"
-                          Color="Color.Success"
-                          StartIcon="@Icons.Material.Filled.List"
-                          Href="/activities"
-                          FullWidth="true">
-                    View Activities
-                </MudButton>
-            </MudCardContent>
-        </MudCard>
-    </MudItem>
-
-    <MudItem xs="12" md="4">
-        <MudCard Class="pa-4 h-100">
-            <MudCardHeader>
-                <CardHeaderContent>
-                    <MudIcon Icon="@Icons.Material.Filled.Map" Size="Size.Large" Color="Color.Info" />
-                    <MudText Typo="Typo.h6">Interactive Maps</MudText>
-                </CardHeaderContent>
-            </MudCardHeader>
-            <MudCardContent>
-                <MudText Typo="Typo.body2" Class="mb-4">
-                    Visualize your routes on interactive maps with elevation profiles and detailed activity analysis.
-                </MudText>
-                <MudButton Variant="Variant.Outlined"
-                          Color="Color.Info"
-                          StartIcon="@Icons.Material.Filled.Map"
-                          Href="/activities"
-                          FullWidth="true">
-                    Explore Maps
-                </MudButton>
-            </MudCardContent>
-        </MudCard>
-    </MudItem>
+<WeeklyRhythmCard @key="dashboardVersion" />
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3">
+    <MudText Typo="Typo.h4">Wellness Trends</MudText>
+    <MudSelect T="string" @bind-Value="period" Label="Timeframe" Style="max-width: 220px">
+        <MudSelectItem Value="@("30d")">30 days</MudSelectItem>
+        <MudSelectItem Value="@("90d")">90 days</MudSelectItem>
+        <MudSelectItem Value="@("Season")">Season (year to date)</MudSelectItem>
+    </MudSelect>
+</MudStack>
+<MudGrid>
+    <MudItem xs="12" md="6"><WeightTrendCard @key="dashboardVersion" From="@From" To="@Today" /></MudItem>
+    <MudItem xs="12" md="6"><WellnessMetricsCard @key="dashboardVersion" From="@From" To="@Today" /></MudItem>
 </MudGrid>
 
-<MudAlert Severity="Severity.Info" Class="mb-4">
-    <MudText Typo="Typo.body2">
-        <strong>Supported Activities:</strong> Running, Nordic Skiing, Kayaking, Walking, and more.
-        <br />
-        <strong>GPX Features:</strong> Distance calculation, elevation analysis, speed metrics, heart rate data, and interactive route visualization.
-    </MudText>
-</MudAlert>
-
 @code {
-    private int wellnessVersion;
-    private void OnSynced() => wellnessVersion++;
+    private string period = "30d";
+    private int dashboardVersion;
+    private DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
+    private DateOnly From => period switch
+    {
+        "90d" => Today.AddDays(-89),
+        "Season" => new DateOnly(Today.Year, 1, 1),
+        _ => Today.AddDays(-29)
+    };
+
+    private void RefreshDashboard() => dashboardVersion++;
+    private async Task LogWeightAsync()
+    {
+        var dialog = await DialogService.ShowAsync<LogWeightDialog>("Log Weight");
+        if (await dialog.Result is { Canceled: false }) RefreshDashboard();
+    }
+    private async Task QuickLogAsync()
+    {
+        var dialog = await DialogService.ShowAsync<QuickLogActivityDialog>("Quick Log Activity");
+        if (await dialog.Result is { Canceled: false }) RefreshDashboard();
+    }
 }
