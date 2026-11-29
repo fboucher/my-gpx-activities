@@ -23,6 +23,13 @@ A .NET 10 Aspire application for managing personal GPX files. Upload, view, and 
 
 ## Prerequisites
 
+Intervals.icu sync is optional. Configure `IntervalsIcu__AthleteId` and
+`IntervalsIcu__ApiKey` using environment variables, or `IntervalsIcu:AthleteId`
+and `IntervalsIcu:ApiKey` using .NET user secrets.
+`IntervalsIcu__SyncIntervalHours` controls the background interval (default: 6 hours).
+Sync starts with 30 days of history and then rechecks seven days before the last success.
+Do not commit credentials.
+
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (required for the PostgreSQL database)
 

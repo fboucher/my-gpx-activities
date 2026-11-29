@@ -95,6 +95,20 @@ public class DatabaseInitializer : IDatabaseInitializer
                     """);
 
                 await connection.ExecuteAsync("""
+                    CREATE TABLE IF NOT EXISTS intervals_sync_status (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        last_success_at TIMESTAMP WITH TIME ZONE,
+                        last_attempt_at TIMESTAMP WITH TIME ZONE,
+                        last_attempt_status TEXT NOT NULL DEFAULT 'Never',
+                        last_error TEXT,
+                        last_wellness_count INTEGER NOT NULL DEFAULT 0,
+                        last_activities_imported INTEGER NOT NULL DEFAULT 0,
+                        last_activities_skipped INTEGER NOT NULL DEFAULT 0
+                    );
+                    INSERT INTO intervals_sync_status(id) VALUES (1) ON CONFLICT DO NOTHING;
+                    """);
+
+                await connection.ExecuteAsync("""
                     CREATE TABLE IF NOT EXISTS weekly_goals (
                         id UUID PRIMARY KEY,
                         name VARCHAR(100) NOT NULL,

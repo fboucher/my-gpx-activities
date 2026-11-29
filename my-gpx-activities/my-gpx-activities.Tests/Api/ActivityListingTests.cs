@@ -8,6 +8,7 @@ using my_gpx_activities.ApiService.Models;
 using my_gpx_activities.ApiService.Services;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace my_gpx_activities.Tests.Api;
 
@@ -53,7 +54,12 @@ public class ActivityListingTests
                 await using var connection = new Npgsql.NpgsqlConnection(connectionString);
                 await connection.OpenAsync();
                 await using var cmd = connection.CreateCommand();
-                cmd.CommandText = "TRUNCATE TABLE activities CASCADE; TRUNCATE TABLE import_errors CASCADE; TRUNCATE TABLE daily_wellness;";
+                cmd.CommandText = """
+                    TRUNCATE TABLE activities CASCADE; TRUNCATE TABLE import_errors CASCADE; TRUNCATE TABLE daily_wellness;
+                    UPDATE intervals_sync_status SET last_success_at = NULL, last_attempt_at = NULL,
+                        last_attempt_status = 'Never', last_error = NULL, last_wellness_count = 0,
+                        last_activities_imported = 0, last_activities_skipped = 0 WHERE id = 1;
+                    """;
                 await cmd.ExecuteNonQueryAsync();
             }
         }
@@ -151,6 +157,277 @@ public class ActivityListingTests
                 await gzip.WriteAsync(fit, cancellationToken);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(compressed.ToArray()) };
         }
+    }
+
+    [Test]
+    public async Task IntervalsSync_Unconfigured_ReportsStatusAndRejectsSync()
+    {
+        var client = _httpClient!;
+        var status = await client.GetFromJsonAsync<JsonElement>("/api/intervals/status");
+        Assert.That(status.GetProperty("configured").GetBoolean(), Is.False);
+        var response = await client.PostAsJsonAsync("/api/intervals/sync", new { });
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+    }
+
+    [Test]
+    public async Task ScheduledIntervalsSync_WithoutCredentials_DoesNotRequestData()
+    {
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create((await _app!.GetConnectionStringAsync("gpxactivities"))!);
+        using var handler = new ScheduledSyncHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://intervals.icu/api/v1/") };
+        var options = Options.Create(new IntervalsIcuOptions { SyncIntervalHours = 0 });
+        await using var services = CreateSyncServices(new DatabaseConnectionFactory(dataSource), http, options);
+        using var worker = new IntervalsBackgroundSync(services.GetRequiredService<IntervalsSyncService>(), options,
+            NullLogger<IntervalsBackgroundSync>.Instance);
+        await worker.StartAsync(CancellationToken.None);
+        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(handler.WellnessRequests, Is.Zero);
+    }
+
+    [Test]
+    public async Task ScheduledIntervalsSync_RetriesAfterTransientFailure()
+    {
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create((await _app!.GetConnectionStringAsync("gpxactivities"))!);
+        using var handler = new ScheduledSyncHandler { FailFirst = true };
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://intervals.icu/api/v1/") };
+        var options = Options.Create(new IntervalsIcuOptions { AthleteId = "i1", ApiKey = "test-key", SyncIntervalHours = 0.00005 });
+        await using var services = CreateSyncServices(new DatabaseConnectionFactory(dataSource), http, options);
+        using var worker = new IntervalsBackgroundSync(services.GetRequiredService<IntervalsSyncService>(), options,
+            NullLogger<IntervalsBackgroundSync>.Instance);
+        await worker.StartAsync(CancellationToken.None);
+        try
+        {
+            await handler.SecondWellness.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.That(worker.ExecuteTask!.IsFaulted, Is.False);
+            Assert.That(handler.WellnessRequests, Is.GreaterThanOrEqualTo(2));
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            Assert.That(handler.FirstQuery, Does.Contain($"oldest={today.AddDays(-29):yyyy-MM-dd}"));
+        }
+        finally { await worker.StopAsync(CancellationToken.None); }
+    }
+
+    [Test]
+    public async Task ScheduledIntervalsSync_WaitsForManualSync()
+    {
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create((await _app!.GetConnectionStringAsync("gpxactivities"))!);
+        using var handler = new ScheduledSyncHandler { BlockFirst = true };
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://intervals.icu/api/v1/") };
+        var options = Options.Create(new IntervalsIcuOptions { AthleteId = "i1", ApiKey = "test-key" });
+        await using var services = CreateSyncServices(new DatabaseConnectionFactory(dataSource), http, options);
+        var sync = services.GetRequiredService<IntervalsSyncService>();
+        using var worker = new IntervalsBackgroundSync(sync, options, NullLogger<IntervalsBackgroundSync>.Instance);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var manual = sync.SyncAsync(today, today, CancellationToken.None);
+        try
+        {
+            await handler.FirstWellness.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await worker.StartAsync(CancellationToken.None);
+            await Task.Delay(250);
+            Assert.That(handler.WellnessRequests, Is.EqualTo(1));
+            handler.ReleaseFirst.TrySetResult();
+            await manual.WaitAsync(TimeSpan.FromSeconds(10));
+            await handler.SecondWellness.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            handler.ReleaseFirst.TrySetResult();
+            await worker.StopAsync(CancellationToken.None);
+            await manual;
+        }
+    }
+
+    [Test]
+    public async Task ScheduledIntervalsSync_UsesOverlapFromLastSuccess()
+    {
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create((await _app!.GetConnectionStringAsync("gpxactivities"))!);
+        await using (var connection = await dataSource.OpenConnectionAsync())
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "UPDATE intervals_sync_status SET last_success_at = NOW() - INTERVAL '10 days' WHERE id = 1";
+            await command.ExecuteNonQueryAsync();
+        }
+        using var handler = new ScheduledSyncHandler { BlockFirst = true };
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://intervals.icu/api/v1/") };
+        var options = Options.Create(new IntervalsIcuOptions { AthleteId = "i1", ApiKey = "test-key" });
+        await using var services = CreateSyncServices(new DatabaseConnectionFactory(dataSource), http, options);
+        using var worker = new IntervalsBackgroundSync(services.GetRequiredService<IntervalsSyncService>(), options,
+            NullLogger<IntervalsBackgroundSync>.Instance);
+        await worker.StartAsync(CancellationToken.None);
+        try
+        {
+            await handler.FirstWellness.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            Assert.That(handler.FirstQuery, Does.Contain($"oldest={today.AddDays(-17):yyyy-MM-dd}"));
+        }
+        finally
+        {
+            handler.ReleaseFirst.TrySetResult();
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Test]
+    public async Task IntervalsSync_PersistsSuccessAndFailureAcrossServiceInstances()
+    {
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create((await _app!.GetConnectionStringAsync("gpxactivities"))!);
+        var factory = new DatabaseConnectionFactory(dataSource);
+        using var handler = new ScheduledSyncHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://intervals.icu/api/v1/") };
+        var options = Options.Create(new IntervalsIcuOptions { AthleteId = "i1", ApiKey = "test-key" });
+        await using var services = CreateSyncServices(factory, http, options);
+        var sync = services.GetRequiredService<IntervalsSyncService>();
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        await sync.SyncAsync(today, today, CancellationToken.None);
+        var successful = await sync.GetStatusAsync();
+        Assert.That(successful.LastSyncedAt, Is.Not.Null);
+        handler.FailAll = true;
+        Assert.ThrowsAsync<HttpRequestException>(async () => await sync.SyncAsync(today, today, CancellationToken.None));
+        var restarted = new IntervalsSyncService(services.GetRequiredService<IServiceScopeFactory>(), options,
+            NullLogger<IntervalsSyncService>.Instance);
+        var failed = await restarted.GetStatusAsync();
+        var endpoint = await _httpClient!.GetFromJsonAsync<JsonElement>("/api/intervals/status");
+        Assert.Multiple(() =>
+        {
+            Assert.That(failed.LastSyncedAt, Is.EqualTo(successful.LastSyncedAt));
+            Assert.That(failed.LastAttemptAt, Is.Not.Null);
+            Assert.That(failed.LastAttemptStatus, Is.EqualTo("Failed"));
+            Assert.That(failed.LastError, Does.Contain("authentication failed"));
+            Assert.That(endpoint.GetProperty("lastAttemptStatus").GetString(), Is.EqualTo("Failed"));
+            Assert.That(endpoint.GetProperty("lastSyncedAt").ValueKind, Is.EqualTo(JsonValueKind.String));
+        });
+    }
+
+    private static ServiceProvider CreateSyncServices(IDatabaseConnectionFactory factory, HttpClient http,
+        IOptions<IntervalsIcuOptions> options)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(factory);
+        services.AddSingleton(options);
+        services.AddScoped<IntervalsSyncStatusRepository>();
+        services.AddScoped<IWellnessRepository, WellnessRepository>();
+        services.AddScoped<IActivityRepository, ActivityRepository>();
+        services.AddScoped<IActivityTypeRepository, ActivityTypeRepository>();
+        services.AddScoped<IFitParserService, FitParserService>();
+        services.AddScoped<IActivityMetricsService, ActivityMetricsService>();
+        services.AddScoped<IBestSegmentService, BestSegmentService>();
+        services.AddScoped<IWeatherService, CountingWeatherService>();
+        services.AddScoped(_ => new IntervalsIcuClient(http, options));
+        services.AddScoped<IntervalsActivitySync>();
+        services.AddSingleton<IntervalsSyncService>();
+        return services.BuildServiceProvider();
+    }
+
+    private sealed class ScheduledSyncHandler : HttpMessageHandler
+    {
+        private int _wellnessRequests;
+        public int WellnessRequests => Volatile.Read(ref _wellnessRequests);
+        public bool BlockFirst { get; init; }
+        public bool FailFirst { get; init; }
+        public bool FailAll { get; set; }
+        public string? FirstQuery { get; private set; }
+        public TaskCompletionSource FirstWellness { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SecondWellness { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseFirst { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/wellness", StringComparison.Ordinal))
+            {
+                var count = Interlocked.Increment(ref _wellnessRequests);
+                if (count == 1)
+                {
+                    FirstQuery = request.RequestUri.Query;
+                    FirstWellness.TrySetResult();
+                    if (BlockFirst) await ReleaseFirst.Task.WaitAsync(cancellationToken);
+                }
+                if (count == 2) SecondWellness.TrySetResult();
+                if (FailAll || (FailFirst && count == 1))
+                    return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent("[]", System.Text.Encoding.UTF8, "application/json") };
+        }
+    }
+
+    [Test]
+    public async Task Wellness_ManualWeightAndSync_PreservesManualWeightAndOtherMetrics()
+    {
+        var connectionString = await _app!.GetConnectionStringAsync("gpxactivities");
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create(connectionString!);
+        var repository = new WellnessRepository(new DatabaseConnectionFactory(dataSource));
+        var day = new DateOnly(2026, 1, 2);
+        await repository.UpsertAutomatedAsync(new DailyWellness
+        {
+            Date = day, WeightKg = 82, WeightSource = "IntervalsIcu", SleepSeconds = 21000, Steps = 3000
+        });
+        var response = await _httpClient!.PutAsJsonAsync("/api/wellness/2026-01-02/weight", new { WeightKg = 80.0 });
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        await repository.UpsertAutomatedAsync(new DailyWellness { Date = day, WeightKg = null, Steps = 4000 });
+        await repository.UpsertAutomatedAsync(new DailyWellness { Date = day, WeightKg = 90, WeightSource = "IntervalsIcu" });
+        var record = (await repository.GetRangeAsync(day, day)).Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(record.WeightKg, Is.EqualTo(80));
+            Assert.That(record.WeightSource, Is.EqualTo("Manual"));
+            Assert.That(record.SleepSeconds, Is.EqualTo(21000));
+            Assert.That(record.Steps, Is.EqualTo(4000));
+        });
+    }
+
+    [Test]
+    public async Task Wellness_Query_IncludesLookbackAndValidatesRequests()
+    {
+        var client = _httpClient!;
+        await client.PutAsJsonAsync("/api/wellness/2026-01-01/weight", new { WeightKg = 80.0 });
+        await client.PutAsJsonAsync("/api/wellness/2026-01-05/weight", new { WeightKg = 78.0 });
+        await client.PutAsJsonAsync("/api/wellness/2026-01-08/weight", new { WeightKg = 77.0 });
+        var result = await client.GetFromJsonAsync<JsonElement>("/api/wellness?from=2026-01-05&to=2026-01-08");
+        var entries = result.GetProperty("entries").EnumerateArray().ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(entries.Length, Is.EqualTo(2));
+            Assert.That(entries[0].GetProperty("movingAverage7dKg").GetDouble(), Is.EqualTo(79).Within(0.001));
+            Assert.That(entries[1].GetProperty("movingAverage7dKg").GetDouble(), Is.EqualTo(77.5).Within(0.001));
+            Assert.That(result.GetProperty("weeklyRateOfChangeKg").GetDouble(), Is.EqualTo(-7.0 / 3).Within(0.001));
+        });
+        Assert.That((await client.GetAsync("/api/wellness?from=2026-01-08&to=2026-01-05")).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await client.PutAsJsonAsync("/api/wellness/2026-01-05/weight", new { WeightKg = 0 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await client.PutAsJsonAsync("/api/wellness/invalid/weight", new { WeightKg = 70 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    }
+
+    [Test]
+    public async Task IndoorActivity_CanBeReclassifiedAndFilteredFromHeatMap()
+    {
+        var client = _httpClient!;
+        var create = await client.PostAsJsonAsync("/api/activities/manual", new
+        {
+            activityType = "Indoor Cycling", startDateTime = "2026-01-02T10:00:00Z",
+            durationSeconds = 600, isIndoor = true
+        });
+        Assert.That(create.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+        var id = created.RootElement.GetProperty("id").GetGuid();
+        await using (var connection = new Npgsql.NpgsqlConnection(await _app!.GetConnectionStringAsync("gpxactivities")))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE activities SET track_coordinates_json = '[[45,-75],[46,-76]]'::jsonb, track_data_json = '[[45,-75,null,null,null]]'::jsonb WHERE id = @id";
+            command.Parameters.AddWithValue("id", id);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var hidden = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
+        var included = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap?includeIndoor=true");
+        Assert.That(hidden.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.False);
+        Assert.That(included.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
+        var weather = await client.GetAsync($"/api/activities/{id}/weather");
+        Assert.That(await weather.Content.ReadAsStringAsync(), Is.EqualTo("null").Or.Empty);
+
+        var patch = await client.PatchAsJsonAsync($"/api/activities/{id}", new { isIndoor = false });
+        Assert.That(patch.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var visible = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
+        Assert.That(visible.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
     }
 
     [Test]
@@ -258,96 +535,6 @@ public class ActivityListingTests
         {
             Assert.That((await client.DeleteAsync($"/api/weekly-goals/{goalId}")).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
         }
-    }
-
-    [Test]
-    public async Task IntervalsSync_Unconfigured_ReportsStatusAndRejectsSync()
-    {
-        var client = _httpClient!;
-        var status = await client.GetFromJsonAsync<JsonElement>("/api/intervals/status");
-        Assert.That(status.GetProperty("configured").GetBoolean(), Is.False);
-        var response = await client.PostAsJsonAsync("/api/intervals/sync", new { });
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
-    }
-
-    [Test]
-    public async Task IndoorActivity_CanBeReclassifiedAndFilteredFromHeatMap()
-    {
-        var client = _httpClient!;
-        var create = await client.PostAsJsonAsync("/api/activities/manual", new
-        {
-            activityType = "Indoor Cycling", startDateTime = "2026-01-02T10:00:00Z",
-            durationSeconds = 600, isIndoor = true
-        });
-        Assert.That(create.StatusCode, Is.EqualTo(HttpStatusCode.Created));
-        using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
-        var id = created.RootElement.GetProperty("id").GetGuid();
-        await using (var connection = new Npgsql.NpgsqlConnection(await _app!.GetConnectionStringAsync("gpxactivities")))
-        {
-            await connection.OpenAsync();
-            await using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE activities SET track_coordinates_json = '[[45,-75],[46,-76]]'::jsonb, track_data_json = '[[45,-75,null,null,null]]'::jsonb WHERE id = @id";
-            command.Parameters.AddWithValue("id", id);
-            await command.ExecuteNonQueryAsync();
-        }
-
-        var hidden = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
-        var included = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap?includeIndoor=true");
-        Assert.That(hidden.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.False);
-        Assert.That(included.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
-        var weather = await client.GetAsync($"/api/activities/{id}/weather");
-        Assert.That(await weather.Content.ReadAsStringAsync(), Is.EqualTo("null").Or.Empty);
-
-        var patch = await client.PatchAsJsonAsync($"/api/activities/{id}", new { isIndoor = false });
-        Assert.That(patch.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        var visible = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
-        Assert.That(visible.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
-    }
-
-    [Test]
-    public async Task Wellness_ManualWeightAndSync_PreservesManualWeightAndOtherMetrics()
-    {
-        var connectionString = await _app!.GetConnectionStringAsync("gpxactivities");
-        await using var dataSource = Npgsql.NpgsqlDataSource.Create(connectionString!);
-        var repository = new WellnessRepository(new DatabaseConnectionFactory(dataSource));
-        var day = new DateOnly(2026, 1, 2);
-        await repository.UpsertAutomatedAsync(new DailyWellness
-        {
-            Date = day, WeightKg = 82, WeightSource = "IntervalsIcu", SleepSeconds = 21000, Steps = 3000
-        });
-        var response = await _httpClient!.PutAsJsonAsync("/api/wellness/2026-01-02/weight", new { WeightKg = 80.0 });
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
-        await repository.UpsertAutomatedAsync(new DailyWellness { Date = day, WeightKg = null, Steps = 4000 });
-        await repository.UpsertAutomatedAsync(new DailyWellness { Date = day, WeightKg = 90, WeightSource = "IntervalsIcu" });
-        var record = (await repository.GetRangeAsync(day, day)).Single();
-        Assert.Multiple(() =>
-        {
-            Assert.That(record.WeightKg, Is.EqualTo(80));
-            Assert.That(record.WeightSource, Is.EqualTo("Manual"));
-            Assert.That(record.SleepSeconds, Is.EqualTo(21000));
-            Assert.That(record.Steps, Is.EqualTo(4000));
-        });
-    }
-
-    [Test]
-    public async Task Wellness_Query_IncludesLookbackAndValidatesRequests()
-    {
-        var client = _httpClient!;
-        await client.PutAsJsonAsync("/api/wellness/2026-01-01/weight", new { WeightKg = 80.0 });
-        await client.PutAsJsonAsync("/api/wellness/2026-01-05/weight", new { WeightKg = 78.0 });
-        await client.PutAsJsonAsync("/api/wellness/2026-01-08/weight", new { WeightKg = 77.0 });
-        var result = await client.GetFromJsonAsync<JsonElement>("/api/wellness?from=2026-01-05&to=2026-01-08");
-        var entries = result.GetProperty("entries").EnumerateArray().ToArray();
-        Assert.Multiple(() =>
-        {
-            Assert.That(entries.Length, Is.EqualTo(2));
-            Assert.That(entries[0].GetProperty("movingAverage7dKg").GetDouble(), Is.EqualTo(79).Within(0.001));
-            Assert.That(entries[1].GetProperty("movingAverage7dKg").GetDouble(), Is.EqualTo(77.5).Within(0.001));
-            Assert.That(result.GetProperty("weeklyRateOfChangeKg").GetDouble(), Is.EqualTo(-7.0 / 3).Within(0.001));
-        });
-        Assert.That((await client.GetAsync("/api/wellness?from=2026-01-08&to=2026-01-05")).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
-        Assert.That((await client.PutAsJsonAsync("/api/wellness/2026-01-05/weight", new { WeightKg = 0 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
-        Assert.That((await client.PutAsJsonAsync("/api/wellness/invalid/weight", new { WeightKg = 70 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
     }
 
     [Test]

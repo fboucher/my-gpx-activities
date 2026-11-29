@@ -15,6 +15,10 @@
         else if (status is { Configured: true })
         {
             <MudText>Last synced: @(status.LastSyncedAt?.ToString("u") ?? "Never")</MudText>
+            @if (status.LastAttemptStatus == "Failed")
+            {
+                <MudAlert Severity="Severity.Warning">@status.LastError</MudAlert>
+            }
             <MudStack Row="true">
                 <MudDatePicker @bind-Date="from" Label="From (optional)" Clearable="true" />
                 <MudDatePicker @bind-Date="to" Label="To (optional)" Clearable="true" />
