@@ -105,19 +105,21 @@ else
 
             <TemplateColumn Title="Actions">
                 <CellTemplate>
-                    <MudButton Variant="Variant.Text"
-                              Color="Color.Primary"
-                              Size="Size.Small"
-                              Href="@($"/activities/{context.Item.Id}")">
-                        <MudIcon Icon="@Icons.Material.Filled.Visibility" Size="Size.Small" />
-                        View
-                    </MudButton>
-                    <MudIconButton Icon="@Icons.Material.Filled.Delete"
-                                  Color="Color.Error"
+                    <MudStack Row="true" Spacing="1">
+                        <MudButton Variant="Variant.Text"
+                                  Color="Color.Primary"
                                   Size="Size.Small"
-                                  title="Delete activity"
-                                  aria-label="Delete activity"
-                                  OnClick="@(() => DeleteActivityAsync(context.Item))" />
+                                  Href="@($"/activities/{context.Item.Id}")">
+                            <MudIcon Icon="@Icons.Material.Filled.Visibility" Size="Size.Small" />
+                            View
+                        </MudButton>
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                       Color="Color.Error"
+                                       Size="Size.Small"
+                                       title="Delete activity"
+                                       aria-label="Delete activity"
+                                       OnClick="@(() => DeleteActivityAsync(context.Item))" />
+                    </MudStack>
                 </CellTemplate>
             </TemplateColumn>
 
