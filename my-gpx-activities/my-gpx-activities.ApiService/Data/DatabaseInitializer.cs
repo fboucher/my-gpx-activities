@@ -94,6 +94,30 @@ public class DatabaseInitializer : IDatabaseInitializer
                     );
                     """);
 
+                await connection.ExecuteAsync("""
+                    CREATE TABLE IF NOT EXISTS weekly_goals (
+                        id UUID PRIMARY KEY,
+                        name VARCHAR(100) NOT NULL,
+                        target_sessions INTEGER NOT NULL CHECK (target_sessions > 0),
+                        activity_types TEXT[] NOT NULL,
+                        sort_order INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS app_seed_markers (
+                        name TEXT PRIMARY KEY
+                    );
+                    WITH seed AS (
+                        INSERT INTO app_seed_markers (name) VALUES ('weekly-goals-v1')
+                        ON CONFLICT DO NOTHING RETURNING name
+                    )
+                    INSERT INTO weekly_goals (id, name, target_sessions, activity_types, sort_order)
+                    SELECT gen_random_uuid(), defaults.name, defaults.target, defaults.types, defaults.sort_order
+                    FROM seed CROSS JOIN (VALUES
+                        ('Strength', 3, ARRAY['Strength']::TEXT[], 0),
+                        ('Cycling', 3, ARRAY['Cycle', 'Indoor Cycling']::TEXT[], 1),
+                        ('Walks / Cardio', 4, ARRAY['Walk']::TEXT[], 2)
+                    ) AS defaults(name, target, types, sort_order);
+                    """);
+
                 // Create import_errors table
                 await connection.ExecuteAsync("""
                     CREATE TABLE IF NOT EXISTS import_errors (

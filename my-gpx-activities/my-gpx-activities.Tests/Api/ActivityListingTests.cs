@@ -154,6 +154,113 @@ public class ActivityListingTests
     }
 
     [Test]
+    public async Task WellnessDashboard_QueryPreservesPartialMetricsAndDateRanges()
+    {
+        await using (var connection = new Npgsql.NpgsqlConnection(await _app!.GetConnectionStringAsync("gpxactivities")))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO daily_wellness(date, resting_hr, hrv, sleep_seconds)
+                VALUES ('2026-01-01', 54, NULL, NULL), ('2026-01-15', NULL, 42, 21600), ('2026-03-01', NULL, NULL, NULL)
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+        var client = _httpClient!;
+        var january = await client.GetFromJsonAsync<JsonElement>("/api/wellness?from=2026-01-01&to=2026-01-31");
+        var entries = january.GetProperty("entries").EnumerateArray().ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(entries.Length, Is.EqualTo(2));
+            Assert.That(entries[0].GetProperty("wellness").GetProperty("restingHr").GetDouble(), Is.EqualTo(54));
+            Assert.That(entries[0].GetProperty("wellness").GetProperty("hrv").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(entries[0].GetProperty("wellness").GetProperty("sleepSeconds").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(entries[1].GetProperty("wellness").GetProperty("restingHr").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(entries[1].GetProperty("wellness").GetProperty("hrv").GetDouble(), Is.EqualTo(42));
+            Assert.That(entries[1].GetProperty("wellness").GetProperty("sleepSeconds").GetInt32(), Is.EqualTo(21600));
+        });
+        var empty = await client.GetFromJsonAsync<JsonElement>("/api/wellness?from=2026-02-01&to=2026-02-28");
+        Assert.That(empty.GetProperty("entries").GetArrayLength(), Is.Zero);
+        var march = await client.GetFromJsonAsync<JsonElement>("/api/wellness?from=2026-03-01&to=2026-03-31");
+        Assert.That(march.GetProperty("entries")[0].GetProperty("wellness").GetProperty("sleepSeconds").ValueKind,
+            Is.EqualTo(JsonValueKind.Null));
+    }
+
+    [Test]
+    public async Task WeeklyGoals_DefaultsAreSeededOnceWhenSchemaIsReinitialized()
+    {
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create((await _app!.GetConnectionStringAsync("gpxactivities"))!);
+        var initializer = new DatabaseInitializer(new DatabaseConnectionFactory(dataSource),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DatabaseInitializer>.Instance);
+        await initializer.InitializeAsync();
+        await initializer.InitializeAsync();
+        var goals = await _httpClient!.GetFromJsonAsync<JsonElement>("/api/weekly-goals");
+        var names = goals.EnumerateArray().Select(g => g.GetProperty("name").GetString()).ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(names.Count(n => n == "Strength"), Is.EqualTo(1));
+            Assert.That(names.Count(n => n == "Cycling"), Is.EqualTo(1));
+            Assert.That(names.Count(n => n == "Walks / Cardio"), Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task WeeklyGoals_CrudAndSummary_CountOnlyActivitiesInMondaySundayWeek()
+    {
+        var client = _httpClient!;
+        var create = await client.PostAsJsonAsync("/api/weekly-goals", new
+        {
+            name = "Test cycling", targetSessions = 2,
+            activityTypes = new[] { "Cycle", "Indoor Cycling" }, sortOrder = 20
+        });
+        Assert.That(create.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+        var goalId = created.RootElement.GetProperty("id").GetGuid();
+        try
+        {
+            foreach (var date in new[] { "2026-01-05T10:00:00Z", "2026-01-11T10:00:00Z", "2026-01-12T10:00:00Z" })
+            {
+                var response = await client.PostAsJsonAsync("/api/activities/manual", new
+                {
+                    activityType = date.Contains("11") ? "Indoor Cycling" : "Cycle",
+                    startDateTime = date, durationSeconds = 600, isIndoor = false
+                });
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+            }
+            await using (var connection = new Npgsql.NpgsqlConnection(await _app!.GetConnectionStringAsync("gpxactivities")))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "INSERT INTO daily_wellness(date, steps) VALUES ('2026-01-05', 2000), ('2026-01-11', 4000)";
+                await command.ExecuteNonQueryAsync();
+            }
+            var summary = await client.GetFromJsonAsync<JsonElement>("/api/weekly-summary?weekOf=2026-01-11");
+            var goal = summary.GetProperty("goals").EnumerateArray()
+                .Single(x => x.GetProperty("goal").GetProperty("id").GetGuid() == goalId);
+            Assert.Multiple(() =>
+            {
+                Assert.That(summary.GetProperty("weekStart").GetString(), Is.EqualTo("2026-01-05"));
+                Assert.That(summary.GetProperty("weekEnd").GetString(), Is.EqualTo("2026-01-11"));
+                Assert.That(summary.GetProperty("averageSteps").GetDouble(), Is.EqualTo(3000));
+                Assert.That(goal.GetProperty("completedSessions").GetInt32(), Is.EqualTo(2));
+            });
+            var update = await client.PutAsJsonAsync($"/api/weekly-goals/{goalId}", new
+            {
+                name = "Updated", targetSessions = 4, activityTypes = new[] { "Walk" }, sortOrder = 1
+            });
+            Assert.That(update.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That((await client.PostAsJsonAsync("/api/weekly-goals", new
+            {
+                name = "Invalid", targetSessions = 0, activityTypes = new[] { "Walk" }, sortOrder = 0
+            })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        }
+        finally
+        {
+            Assert.That((await client.DeleteAsync($"/api/weekly-goals/{goalId}")).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        }
+    }
+
+    [Test]
     public async Task IntervalsSync_Unconfigured_ReportsStatusAndRejectsSync()
     {
         var client = _httpClient!;
@@ -161,6 +268,40 @@ public class ActivityListingTests
         Assert.That(status.GetProperty("configured").GetBoolean(), Is.False);
         var response = await client.PostAsJsonAsync("/api/intervals/sync", new { });
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+    }
+
+    [Test]
+    public async Task IndoorActivity_CanBeReclassifiedAndFilteredFromHeatMap()
+    {
+        var client = _httpClient!;
+        var create = await client.PostAsJsonAsync("/api/activities/manual", new
+        {
+            activityType = "Indoor Cycling", startDateTime = "2026-01-02T10:00:00Z",
+            durationSeconds = 600, isIndoor = true
+        });
+        Assert.That(create.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+        var id = created.RootElement.GetProperty("id").GetGuid();
+        await using (var connection = new Npgsql.NpgsqlConnection(await _app!.GetConnectionStringAsync("gpxactivities")))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE activities SET track_coordinates_json = '[[45,-75],[46,-76]]'::jsonb, track_data_json = '[[45,-75,null,null,null]]'::jsonb WHERE id = @id";
+            command.Parameters.AddWithValue("id", id);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var hidden = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
+        var included = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap?includeIndoor=true");
+        Assert.That(hidden.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.False);
+        Assert.That(included.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
+        var weather = await client.GetAsync($"/api/activities/{id}/weather");
+        Assert.That(await weather.Content.ReadAsStringAsync(), Is.EqualTo("null").Or.Empty);
+
+        var patch = await client.PatchAsJsonAsync($"/api/activities/{id}", new { isIndoor = false });
+        Assert.That(patch.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var visible = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
+        Assert.That(visible.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
     }
 
     [Test]
@@ -207,40 +348,6 @@ public class ActivityListingTests
         Assert.That((await client.GetAsync("/api/wellness?from=2026-01-08&to=2026-01-05")).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         Assert.That((await client.PutAsJsonAsync("/api/wellness/2026-01-05/weight", new { WeightKg = 0 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         Assert.That((await client.PutAsJsonAsync("/api/wellness/invalid/weight", new { WeightKg = 70 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
-    }
-
-    [Test]
-    public async Task IndoorActivity_CanBeReclassifiedAndFilteredFromHeatMap()
-    {
-        var client = _httpClient!;
-        var create = await client.PostAsJsonAsync("/api/activities/manual", new
-        {
-            activityType = "Indoor Cycling", startDateTime = "2026-01-02T10:00:00Z",
-            durationSeconds = 600, isIndoor = true
-        });
-        Assert.That(create.StatusCode, Is.EqualTo(HttpStatusCode.Created));
-        using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
-        var id = created.RootElement.GetProperty("id").GetGuid();
-        await using (var connection = new Npgsql.NpgsqlConnection(await _app!.GetConnectionStringAsync("gpxactivities")))
-        {
-            await connection.OpenAsync();
-            await using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE activities SET track_coordinates_json = '[[45,-75],[46,-76]]'::jsonb, track_data_json = '[[45,-75,null,null,null]]'::jsonb WHERE id = @id";
-            command.Parameters.AddWithValue("id", id);
-            await command.ExecuteNonQueryAsync();
-        }
-
-        var hidden = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
-        var included = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap?includeIndoor=true");
-        Assert.That(hidden.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.False);
-        Assert.That(included.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
-        var weather = await client.GetAsync($"/api/activities/{id}/weather");
-        Assert.That(await weather.Content.ReadAsStringAsync(), Is.EqualTo("null").Or.Empty);
-
-        var patch = await client.PatchAsJsonAsync($"/api/activities/{id}", new { isIndoor = false });
-        Assert.That(patch.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        var visible = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
-        Assert.That(visible.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
     }
 
     [Test]

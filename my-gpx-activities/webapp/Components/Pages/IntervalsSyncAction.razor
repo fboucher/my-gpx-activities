@@ -1,0 +1,39 @@
+@using webapp.Services
+@inject IntervalsApiClient Client
+@inject IDialogService DialogService
+
+<MudStack Spacing="0">
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OpenAsync">Sync Intervals.icu</MudButton>
+    @if (error != null)
+    {
+        <MudText Typo="Typo.caption" Color="Color.Error">@error</MudText>
+    }
+    else if (status is { Configured: false })
+    {
+        <MudText Typo="Typo.caption">Not configured</MudText>
+    }
+    else if (status != null)
+    {
+        <MudText Typo="Typo.caption">Last synced: @(status.LastSyncedAt?.ToString("u") ?? "Never")</MudText>
+    }
+</MudStack>
+
+@code {
+    [Parameter] public EventCallback Synced { get; set; }
+    private IntervalsApiClient.Status? status;
+    private string? error;
+
+    protected override Task OnInitializedAsync() => RefreshAsync();
+    private async Task RefreshAsync()
+    {
+        try { status = await Client.GetStatusAsync(); error = null; }
+        catch (HttpRequestException) { error = "Sync status unavailable"; }
+    }
+    private async Task OpenAsync()
+    {
+        var dialog = await DialogService.ShowAsync<IntervalsSyncDialog>("Sync Intervals.icu");
+        var result = await dialog.Result;
+        await RefreshAsync();
+        if (result is { Canceled: false, Data: true }) await Synced.InvokeAsync();
+    }
+}

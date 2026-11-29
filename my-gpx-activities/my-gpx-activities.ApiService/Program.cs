@@ -22,6 +22,7 @@ builder.Services.AddScoped<IDatabaseInitializer, DatabaseInitializer>();
 builder.Services.AddScoped<IActivityRepository, ActivityRepository>();
 builder.Services.AddScoped<IActivityTypeRepository, ActivityTypeRepository>();
 builder.Services.AddScoped<IWellnessRepository, WellnessRepository>();
+builder.Services.AddScoped<WeeklyGoalRepository>();
 builder.Services.Configure<IntervalsIcuOptions>(builder.Configuration.GetSection("IntervalsIcu"));
 builder.Services.AddHttpClient<IntervalsIcuClient>(client =>
 {
@@ -66,6 +67,65 @@ Task PostImportProcessing(Guid activityId, string activityType, List<double?[]> 
 
 app.MapGet("/", () => "GPX Activities API is running. Use /api endpoints for activity management.");
 
+async Task<WeeklyGoal?> CreateWeeklyGoalModel(Guid id, WeeklyGoalRequest request, IActivityTypeRepository types)
+{
+    var name = request.Name?.Trim();
+    if (string.IsNullOrEmpty(name) || name.Length > 100 || request.TargetSessions <= 0 ||
+        request.ActivityTypes is not { Length: > 0 } ||
+        request.ActivityTypes.Any(string.IsNullOrWhiteSpace))
+        return null;
+    var available = (await types.GetAllActivityTypesAsync()).ToList();
+    var mappedTypes = new List<string>();
+    foreach (var requested in request.ActivityTypes)
+    {
+        var type = available.FirstOrDefault(t => string.Equals(t.Name, requested.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (type == null) return null;
+        if (!mappedTypes.Contains(type.Name, StringComparer.OrdinalIgnoreCase)) mappedTypes.Add(type.Name);
+    }
+    return new WeeklyGoal
+    {
+        Id = id, Name = name, TargetSessions = request.TargetSessions,
+        ActivityTypes = mappedTypes.ToArray(), SortOrder = request.SortOrder
+    };
+}
+
+app.MapGet("/api/weekly-goals", async (WeeklyGoalRepository repository) =>
+    Results.Ok(await repository.GetGoalsAsync()))
+    .WithName("GetWeeklyGoals");
+
+app.MapPost("/api/weekly-goals", async (WeeklyGoalRequest request, WeeklyGoalRepository repository, IActivityTypeRepository types) =>
+{
+    var goal = await CreateWeeklyGoalModel(Guid.NewGuid(), request, types);
+    if (goal == null) return Results.BadRequest("Provide a name, positive target and existing activity types.");
+    await repository.CreateAsync(goal);
+    return Results.Created($"/api/weekly-goals/{goal.Id}", goal);
+}).WithName("CreateWeeklyGoal");
+
+app.MapPut("/api/weekly-goals/{id:guid}", async (Guid id, WeeklyGoalRequest request, WeeklyGoalRepository repository, IActivityTypeRepository types) =>
+{
+    var goal = await CreateWeeklyGoalModel(id, request, types);
+    if (goal == null) return Results.BadRequest("Provide a name, positive target and existing activity types.");
+    return await repository.UpdateAsync(goal) ? Results.Ok(goal) : Results.NotFound();
+}).WithName("UpdateWeeklyGoal");
+
+app.MapDelete("/api/weekly-goals/{id:guid}", async (Guid id, WeeklyGoalRepository repository) =>
+    await repository.DeleteAsync(id) ? Results.NoContent() : Results.NotFound())
+    .WithName("DeleteWeeklyGoal");
+
+app.MapGet("/api/weekly-summary", async (string? weekOf, WeeklyGoalRepository goals, IWellnessRepository wellness) =>
+{
+    var date = DateOnly.FromDateTime(DateTime.UtcNow);
+    if (weekOf != null && !DateOnly.TryParseExact(weekOf, "yyyy-MM-dd",
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out date))
+        return Results.BadRequest("weekOf must be a date in yyyy-MM-dd format.");
+    var start = WeeklyRhythm.GetWeekStart(date);
+    if (start.DayNumber > DateOnly.MaxValue.DayNumber - 7)
+        return Results.BadRequest("The requested week is outside the supported date range.");
+    var end = start.AddDays(6);
+    var summary = WeeklyRhythm.Summarize(start, await goals.GetGoalsAsync(),
+        await goals.GetActivityCountsAsync(start, end), await wellness.GetRangeAsync(start, end));
+    return Results.Ok(summary);
+}).WithName("GetWeeklySummary");
 app.MapGet("/api/intervals/status", (IntervalsSyncService sync) => Results.Ok(sync.GetStatus()))
     .WithName("GetIntervalsSyncStatus");
 

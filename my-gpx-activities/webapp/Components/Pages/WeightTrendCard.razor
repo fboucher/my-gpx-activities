@@ -1,18 +1,11 @@
 @using webapp.Services
 @inject WellnessApiClient WellnessApiClient
-@inject IDialogService DialogService
 
 <MudCard Class="mb-4">
     <MudCardHeader>
         <CardHeaderContent><MudText Typo="Typo.h5">Weight Trend</MudText></CardHeaderContent>
-        <CardHeaderActions><MudButton Color="Color.Primary" OnClick="LogWeightAsync">Log Weight</MudButton></CardHeaderActions>
     </MudCardHeader>
     <MudCardContent>
-        <MudSelect T="string" Value="@period" ValueChanged="ChangePeriodAsync" Label="Timeframe">
-            <MudSelectItem Value="@("30d")">30 days</MudSelectItem>
-            <MudSelectItem Value="@("90d")">90 days</MudSelectItem>
-            <MudSelectItem Value="@("Season")">Season (year to date)</MudSelectItem>
-        </MudSelect>
         @if (error != null)
         {
             <MudAlert Severity="Severity.Error" Class="mt-4">@error</MudAlert>
@@ -34,33 +27,28 @@
 </MudCard>
 
 @code {
-    private string period = "30d";
+    [Parameter] public DateOnly From { get; set; }
+    [Parameter] public DateOnly To { get; set; }
     private WellnessApiClient.Trend? trend;
     private string? error;
     private List<ChartSeries> series = [];
     private string[] labels = [];
+    private int requestVersion;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
-
-    private async Task ChangePeriodAsync(string value)
-    {
-        period = value;
-        await LoadAsync();
-    }
+    protected override Task OnParametersSetAsync() => LoadAsync();
 
     private async Task LoadAsync()
     {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var from = period switch
-        {
-            "90d" => today.AddDays(-89),
-            "Season" => new DateOnly(today.Year, 1, 1),
-            _ => today.AddDays(-29)
-        };
+        var version = ++requestVersion;
+        var from = From;
+        var to = To;
+        trend = null;
         try
         {
             error = null;
-            trend = await WellnessApiClient.GetTrendAsync(from, today);
+            var result = await WellnessApiClient.GetTrendAsync(from, to);
+            if (version != requestVersion) return;
+            trend = result;
             var weights = trend.Entries.Where(x => x.Wellness.WeightKg.HasValue).ToList();
             labels = weights.Select(x => x.Wellness.Date.ToString("MMM d")).ToArray();
             series = weights.Count == 0 ? [] :
@@ -71,15 +59,9 @@
         }
         catch (HttpRequestException)
         {
+            if (version != requestVersion) return;
             error = "Could not load wellness data. Please reload the page.";
         }
     }
 
-    private async Task LogWeightAsync()
-    {
-        var dialog = await DialogService.ShowAsync<LogWeightDialog>("Log Weight");
-        var result = await dialog.Result;
-        if (result is { Canceled: false })
-            await LoadAsync();
-    }
 }

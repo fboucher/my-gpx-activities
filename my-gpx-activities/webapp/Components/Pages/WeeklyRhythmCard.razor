@@ -1,0 +1,73 @@
+@using webapp.Services
+@inject WeeklyRhythmApiClient Client
+@inject IDialogService DialogService
+
+<MudCard Class="mb-4">
+    <MudCardHeader>
+        <CardHeaderContent>
+            <MudText Typo="Typo.h5">Weekly Rhythm</MudText>
+            @if (summary != null)
+            {
+                <MudText Typo="Typo.caption">@summary.WeekStart.ToString("MMM d") – @summary.WeekEnd.ToString("MMM d") (UTC)</MudText>
+            }
+        </CardHeaderContent>
+        <CardHeaderActions><MudButton OnClick="EditGoalsAsync">Edit goals</MudButton></CardHeaderActions>
+    </MudCardHeader>
+    <MudCardContent>
+        @if (error != null)
+        {
+            <MudAlert Severity="Severity.Error">@error</MudAlert>
+        }
+        else if (summary == null)
+        {
+            <MudProgressCircular Indeterminate="true" />
+        }
+        else
+        {
+            <MudGrid Class="mb-3">
+                @foreach (var day in summary.Days)
+                {
+                    <MudItem xs="3" sm="2">
+                        <MudPaper Class="pa-2 text-center">
+                            <MudText Typo="Typo.caption">@day.Date.ToString("ddd")</MudText>
+                            <MudText>@(day.ActivityCount == 0 ? "Rest" : $"{day.ActivityCount} done")</MudText>
+                        </MudPaper>
+                    </MudItem>
+                }
+            </MudGrid>
+            @if (summary.Goals.Count == 0)
+            {
+                <MudText>No weekly goals configured yet.</MudText>
+            }
+            @foreach (var progress in summary.Goals)
+            {
+                <MudText>@progress.Goal.Name: @progress.CompletedSessions / @progress.Goal.TargetSessions</MudText>
+                <MudProgressLinear Color="Color.Primary" Value="@Math.Min(100.0, 100.0 * progress.CompletedSessions / progress.Goal.TargetSessions)" Class="mb-3" />
+            }
+            @if (summary.AverageSteps.HasValue)
+            {
+                <MudText Typo="Typo.body2">Average steps on recorded days: @summary.AverageSteps.Value.ToString("N0")</MudText>
+            }
+        }
+    </MudCardContent>
+</MudCard>
+
+@code {
+    private WeeklyRhythmApiClient.Summary? summary;
+    private string? error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try { error = null; summary = await Client.GetSummaryAsync(); }
+        catch (HttpRequestException) { error = "Could not load weekly rhythm."; }
+    }
+
+    private async Task EditGoalsAsync()
+    {
+        var dialog = await DialogService.ShowAsync<WeeklyGoalEditorDialog>("Weekly goals");
+        await dialog.Result;
+        await LoadAsync();
+    }
+}
