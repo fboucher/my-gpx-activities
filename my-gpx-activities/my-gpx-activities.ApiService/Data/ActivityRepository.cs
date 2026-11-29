@@ -25,6 +25,8 @@ public class ActivityRepository : IActivityRepository
                 start_date_time,
                 end_date_time,
                 activity_type,
+                source,
+                is_indoor,
                 distance_meters,
                 elevation_gain_meters,
                 elevation_loss_meters,
@@ -53,6 +55,8 @@ public class ActivityRepository : IActivityRepository
                 start_date_time,
                 end_date_time,
                 activity_type,
+                source,
+                is_indoor,
                 distance_meters,
                 elevation_gain_meters,
                 elevation_loss_meters,
@@ -81,6 +85,8 @@ public class ActivityRepository : IActivityRepository
                 start_date_time,
                 end_date_time,
                 activity_type,
+                source,
+                is_indoor,
                 distance_meters,
                 elevation_gain_meters,
                 elevation_loss_meters,
@@ -97,6 +103,8 @@ public class ActivityRepository : IActivityRepository
                 @StartDateTime,
                 @EndDateTime,
                 @ActivityType,
+                @Source,
+                @IsIndoor,
                 @DistanceMeters,
                 @ElevationGainMeters,
                 @ElevationLossMeters,
@@ -116,6 +124,8 @@ public class ActivityRepository : IActivityRepository
                 StartDateTime = activity.StartDateTime,
                 EndDateTime = activity.EndDateTime,
                 activity.ActivityType,
+                activity.Source,
+                activity.IsIndoor,
                 activity.DistanceMeters,
                 activity.ElevationGainMeters,
                 activity.ElevationLossMeters,
@@ -141,6 +151,8 @@ public class ActivityRepository : IActivityRepository
                 start_date_time = @StartDateTime,
                 end_date_time = @EndDateTime,
                 activity_type = @ActivityType,
+                source = @Source,
+                is_indoor = @IsIndoor,
                 distance_meters = @DistanceMeters,
                 elevation_gain_meters = @ElevationGainMeters,
                 elevation_loss_meters = @ElevationLossMeters,
@@ -158,6 +170,8 @@ public class ActivityRepository : IActivityRepository
                 StartDateTime = activity.StartDateTime,
                 EndDateTime = activity.EndDateTime,
                 activity.ActivityType,
+                activity.Source,
+                activity.IsIndoor,
                 activity.DistanceMeters,
                 activity.ElevationGainMeters,
                 activity.ElevationLossMeters,
@@ -207,6 +221,8 @@ public class ActivityRepository : IActivityRepository
                 start_date_time,
                 end_date_time,
                 activity_type,
+                source,
+                is_indoor,
                 distance_meters,
                 elevation_gain_meters,
                 elevation_loss_meters,
@@ -502,6 +518,8 @@ public class ActivityRepository : IActivityRepository
             StartDateTime = dto.Start_Date_Time,
             EndDateTime = dto.End_Date_Time,
             ActivityType = dto.Activity_Type,
+            Source = dto.Source,
+            IsIndoor = dto.Is_Indoor,
             DistanceMeters = dto.Distance_Meters,
             ElevationGainMeters = dto.Elevation_Gain_Meters,
             ElevationLossMeters = dto.Elevation_Loss_Meters,
@@ -531,6 +549,8 @@ public class ActivityRepository : IActivityRepository
         public DateTime Start_Date_Time { get; set; }
         public DateTime End_Date_Time { get; set; }
         public string Activity_Type { get; set; } = string.Empty;
+        public string Source { get; set; } = "Upload";
+        public bool Is_Indoor { get; set; }
         public double Distance_Meters { get; set; }
         public double Elevation_Gain_Meters { get; set; }
         public double Elevation_Loss_Meters { get; set; }
