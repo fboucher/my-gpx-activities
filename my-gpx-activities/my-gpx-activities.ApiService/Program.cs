@@ -22,6 +22,7 @@ builder.Services.AddScoped<IDatabaseInitializer, DatabaseInitializer>();
 builder.Services.AddScoped<IActivityRepository, ActivityRepository>();
 builder.Services.AddScoped<IActivityTypeRepository, ActivityTypeRepository>();
 builder.Services.AddScoped<IWellnessRepository, WellnessRepository>();
+builder.Services.AddScoped<IntervalsSyncStatusRepository>();
 builder.Services.AddScoped<WeeklyGoalRepository>();
 builder.Services.Configure<IntervalsIcuOptions>(builder.Configuration.GetSection("IntervalsIcu"));
 builder.Services.AddHttpClient<IntervalsIcuClient>(client =>
@@ -31,6 +32,7 @@ builder.Services.AddHttpClient<IntervalsIcuClient>(client =>
 });
 builder.Services.AddSingleton<IntervalsSyncService>();
 builder.Services.AddScoped<IntervalsActivitySync>();
+builder.Services.AddHostedService<IntervalsBackgroundSync>();
 builder.Services.AddScoped<IActivityMetricsService, ActivityMetricsService>();
 builder.Services.AddScoped<IGpxParserService, GpxParserService>();
 builder.Services.AddScoped<IFitParserService, FitParserService>();
@@ -126,7 +128,7 @@ app.MapGet("/api/weekly-summary", async (string? weekOf, WeeklyGoalRepository go
         await goals.GetActivityCountsAsync(start, end), await wellness.GetRangeAsync(start, end));
     return Results.Ok(summary);
 }).WithName("GetWeeklySummary");
-app.MapGet("/api/intervals/status", (IntervalsSyncService sync) => Results.Ok(sync.GetStatus()))
+app.MapGet("/api/intervals/status", async (IntervalsSyncService sync) => Results.Ok(await sync.GetStatusAsync()))
     .WithName("GetIntervalsSyncStatus");
 
 app.MapPost("/api/intervals/sync", async (IntervalsSyncRequest request, IntervalsSyncService sync, CancellationToken cancellationToken) =>
@@ -135,8 +137,8 @@ app.MapPost("/api/intervals/sync", async (IntervalsSyncRequest request, Interval
         return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
             detail: "Configure IntervalsIcu:AthleteId and IntervalsIcu:ApiKey before syncing.");
     var today = DateOnly.FromDateTime(DateTime.UtcNow);
-    var from = request.From ?? today.AddDays(-29);
     var to = request.To ?? today;
+    var from = request.From ?? DateOnly.FromDayNumber(Math.Max(0, to.DayNumber - 29));
     if (from > to || to > today)
         return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "Choose an ordered date range ending no later than today.");
     try

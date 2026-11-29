@@ -15,6 +15,10 @@
     else if (status != null)
     {
         <MudText Typo="Typo.caption">Last synced: @(status.LastSyncedAt?.ToString("u") ?? "Never")</MudText>
+        @if (status.LastAttemptStatus == "Failed")
+        {
+            <MudText Typo="Typo.caption" Color="Color.Error">Last sync failed: @status.LastError</MudText>
+        }
     }
 </MudStack>
 

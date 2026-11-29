@@ -5,7 +5,9 @@ namespace webapp.Services;
 public class IntervalsApiClient(IHttpClientFactory factory)
 {
     private readonly HttpClient _client = factory.CreateClient("ApiService");
-    public record Status(bool Configured, DateTime? LastSyncedAt, int LastCount);
+    public record Status(bool Configured, DateTime? LastSyncedAt, int LastCount,
+        DateTime? LastAttemptAt, string LastAttemptStatus, string? LastError,
+        int ActivitiesImported, int ActivitiesSkipped);
     public record SyncResult(int Fetched, int Upserted, int ActivitiesImported, int ActivitiesSkipped);
 
     public async Task<Status> GetStatusAsync() =>
