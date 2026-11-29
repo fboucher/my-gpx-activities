@@ -26,6 +26,7 @@
                     </MudSelectItem>
                 }
             </MudSelect>
+            <MudSwitch T="bool" @bind-Value="editedIsIndoor" Label="Indoor activity" />
         </MudStack>
     </DialogContent>
     <DialogActions>
@@ -47,16 +48,21 @@
     [Parameter] 
     public string CurrentActivityType { get; set; } = string.Empty;
 
+    [Parameter]
+    public bool CurrentIsIndoor { get; set; }
+
     [Parameter] 
     public List<ActivityTypeDto> ActivityTypes { get; set; } = new();
 
     private string editedTitle = string.Empty;
     private string editedActivityType = string.Empty;
+    private bool editedIsIndoor;
 
     protected override void OnInitialized()
     {
         editedTitle = CurrentTitle;
         editedActivityType = CurrentActivityType;
+        editedIsIndoor = CurrentIsIndoor;
     }
 
     private void Cancel()
@@ -66,7 +72,7 @@
 
     private void Save()
     {
-        var hasChanges = editedTitle != CurrentTitle || editedActivityType != CurrentActivityType;
+        var hasChanges = editedTitle != CurrentTitle || editedActivityType != CurrentActivityType || editedIsIndoor != CurrentIsIndoor;
         
         if (!hasChanges)
         {
@@ -76,7 +82,8 @@
 
         var result = new EditActivityResult(
             editedTitle != CurrentTitle ? editedTitle : null,
-            editedActivityType != CurrentActivityType ? editedActivityType : null
+            editedActivityType != CurrentActivityType ? editedActivityType : null,
+            editedIsIndoor != CurrentIsIndoor ? editedIsIndoor : null
         );
 
         MudDialog.Close(DialogResult.Ok(result));
