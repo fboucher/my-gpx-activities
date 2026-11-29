@@ -1,0 +1,13 @@
+<MudDialog>
+    <DialogContent>
+        <IntervalsSyncCard Synced="OnSynced" />
+    </DialogContent>
+    <DialogActions><MudButton OnClick="Close">Close</MudButton></DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    private bool synced;
+    private void OnSynced() => synced = true;
+    private void Close() => MudDialog.Close(DialogResult.Ok(synced));
+}

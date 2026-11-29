@@ -65,6 +65,39 @@ public class ActivityListingTests
     }
 
     [Test]
+    public async Task WellnessDashboard_QueryPreservesPartialMetricsAndDateRanges()
+    {
+        await using (var connection = new Npgsql.NpgsqlConnection(await _app!.GetConnectionStringAsync("gpxactivities")))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO daily_wellness(date, resting_hr, hrv, sleep_seconds)
+                VALUES ('2026-01-01', 54, NULL, NULL), ('2026-01-15', NULL, 42, 21600), ('2026-03-01', NULL, NULL, NULL)
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+        var client = _httpClient!;
+        var january = await client.GetFromJsonAsync<JsonElement>("/api/wellness?from=2026-01-01&to=2026-01-31");
+        var entries = january.GetProperty("entries").EnumerateArray().ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(entries.Length, Is.EqualTo(2));
+            Assert.That(entries[0].GetProperty("wellness").GetProperty("restingHr").GetDouble(), Is.EqualTo(54));
+            Assert.That(entries[0].GetProperty("wellness").GetProperty("hrv").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(entries[0].GetProperty("wellness").GetProperty("sleepSeconds").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(entries[1].GetProperty("wellness").GetProperty("restingHr").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(entries[1].GetProperty("wellness").GetProperty("hrv").GetDouble(), Is.EqualTo(42));
+            Assert.That(entries[1].GetProperty("wellness").GetProperty("sleepSeconds").GetInt32(), Is.EqualTo(21600));
+        });
+        var empty = await client.GetFromJsonAsync<JsonElement>("/api/wellness?from=2026-02-01&to=2026-02-28");
+        Assert.That(empty.GetProperty("entries").GetArrayLength(), Is.Zero);
+        var march = await client.GetFromJsonAsync<JsonElement>("/api/wellness?from=2026-03-01&to=2026-03-31");
+        Assert.That(march.GetProperty("entries")[0].GetProperty("wellness").GetProperty("sleepSeconds").ValueKind,
+            Is.EqualTo(JsonValueKind.Null));
+    }
+
+    [Test]
     public async Task WeeklyGoals_DefaultsAreSeededOnceWhenSchemaIsReinitialized()
     {
         await using var dataSource = Npgsql.NpgsqlDataSource.Create((await _app!.GetConnectionStringAsync("gpxactivities"))!);
