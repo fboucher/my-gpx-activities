@@ -35,7 +35,7 @@ public class ActivityApiClient(IHttpClientFactory httpClientFactory)
         double MaxDurationSeconds,
         double TotalElevationGainMeters);
 
-    private record UpdateActivityRequest(string? Title, string? ActivityType);
+    private record UpdateActivityRequest(string? Title, string? ActivityType, bool? IsIndoor);
     private record MergeResponse(Guid Id);
 
     public async Task<List<ActivitySummary>> GetAllActivitiesAsync(CancellationToken cancellationToken = default)
@@ -70,9 +70,9 @@ public class ActivityApiClient(IHttpClientFactory httpClientFactory)
             ?? throw new InvalidOperationException("The activity service returned an empty response.");
     }
 
-    public async Task<ActivitySummary?> UpdateActivityAsync(Guid id, string? title, string? activityType, CancellationToken cancellationToken = default)
+    public async Task<ActivitySummary?> UpdateActivityAsync(Guid id, string? title, string? activityType, bool? isIndoor, CancellationToken cancellationToken = default)
     {
-        var request = new UpdateActivityRequest(title, activityType);
+        var request = new UpdateActivityRequest(title, activityType, isIndoor);
         var response = await _client.PatchAsJsonAsync($"/api/activities/{id}", request, cancellationToken);
         if (!response.IsSuccessStatusCode) return null;
         return await response.Content.ReadFromJsonAsync<ActivitySummary>(cancellationToken);

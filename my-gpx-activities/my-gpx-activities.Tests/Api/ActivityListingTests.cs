@@ -65,6 +65,40 @@ public class ActivityListingTests
     }
 
     [Test]
+    public async Task IndoorActivity_CanBeReclassifiedAndFilteredFromHeatMap()
+    {
+        var client = _httpClient!;
+        var create = await client.PostAsJsonAsync("/api/activities/manual", new
+        {
+            activityType = "Indoor Cycling", startDateTime = "2026-01-02T10:00:00Z",
+            durationSeconds = 600, isIndoor = true
+        });
+        Assert.That(create.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        using var created = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+        var id = created.RootElement.GetProperty("id").GetGuid();
+        await using (var connection = new Npgsql.NpgsqlConnection(await _app!.GetConnectionStringAsync("gpxactivities")))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE activities SET track_coordinates_json = '[[45,-75],[46,-76]]'::jsonb, track_data_json = '[[45,-75,null,null,null]]'::jsonb WHERE id = @id";
+            command.Parameters.AddWithValue("id", id);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var hidden = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
+        var included = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap?includeIndoor=true");
+        Assert.That(hidden.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.False);
+        Assert.That(included.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
+        var weather = await client.GetAsync($"/api/activities/{id}/weather");
+        Assert.That(await weather.Content.ReadAsStringAsync(), Is.EqualTo("null").Or.Empty);
+
+        var patch = await client.PatchAsJsonAsync($"/api/activities/{id}", new { isIndoor = false });
+        Assert.That(patch.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var visible = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
+        Assert.That(visible.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
+    }
+
+    [Test]
     public async Task Wellness_ManualWeightAndSync_PreservesManualWeightAndOtherMetrics()
     {
         var connectionString = await _app!.GetConnectionStringAsync("gpxactivities");
