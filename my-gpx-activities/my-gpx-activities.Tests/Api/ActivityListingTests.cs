@@ -197,6 +197,16 @@ public class ActivityListingTests
     }
 
     [Test]
+    public async Task IntervalsSync_Unconfigured_ReportsStatusAndRejectsSync()
+    {
+        var client = _httpClient!;
+        var status = await client.GetFromJsonAsync<JsonElement>("/api/intervals/status");
+        Assert.That(status.GetProperty("configured").GetBoolean(), Is.False);
+        var response = await client.PostAsJsonAsync("/api/intervals/sync", new { });
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+    }
+
+    [Test]
     public async Task Wellness_ManualWeightAndSync_PreservesManualWeightAndOtherMetrics()
     {
         var connectionString = await _app!.GetConnectionStringAsync("gpxactivities");

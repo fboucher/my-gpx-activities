@@ -23,6 +23,13 @@ builder.Services.AddScoped<IActivityRepository, ActivityRepository>();
 builder.Services.AddScoped<IActivityTypeRepository, ActivityTypeRepository>();
 builder.Services.AddScoped<IWellnessRepository, WellnessRepository>();
 builder.Services.AddScoped<WeeklyGoalRepository>();
+builder.Services.Configure<IntervalsIcuOptions>(builder.Configuration.GetSection("IntervalsIcu"));
+builder.Services.AddHttpClient<IntervalsIcuClient>(client =>
+{
+    client.BaseAddress = new Uri("https://intervals.icu/api/v1/");
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+builder.Services.AddSingleton<IntervalsSyncService>();
 builder.Services.AddScoped<IActivityMetricsService, ActivityMetricsService>();
 builder.Services.AddScoped<IGpxParserService, GpxParserService>();
 builder.Services.AddScoped<IFitParserService, FitParserService>();
@@ -150,6 +157,35 @@ app.MapGet("/api/weekly-summary", async (string? weekOf, WeeklyGoalRepository go
         await goals.GetActivityCountsAsync(start, end), await wellness.GetRangeAsync(start, end));
     return Results.Ok(summary);
 }).WithName("GetWeeklySummary");
+app.MapGet("/api/intervals/status", (IntervalsSyncService sync) => Results.Ok(sync.GetStatus()))
+    .WithName("GetIntervalsSyncStatus");
+
+app.MapPost("/api/intervals/sync", async (IntervalsSyncRequest request, IntervalsSyncService sync, CancellationToken cancellationToken) =>
+{
+    if (!sync.Configured)
+        return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+            detail: "Configure IntervalsIcu:AthleteId and IntervalsIcu:ApiKey before syncing.");
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
+    var from = request.From ?? today.AddDays(-29);
+    var to = request.To ?? today;
+    if (from > to || to > today)
+        return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "Choose an ordered date range ending no later than today.");
+    try
+    {
+        return Results.Ok(await sync.SyncAsync(from, to, cancellationToken));
+    }
+    catch (HttpRequestException ex)
+    {
+        app.Logger.LogWarning("Intervals.icu request failed with status {StatusCode}", ex.StatusCode);
+        return Results.Problem(statusCode: StatusCodes.Status502BadGateway, detail: "Intervals.icu could not be reached or rejected the configured credentials.");
+    }
+    catch (Exception ex) when (ex is JsonException or InvalidDataException)
+    {
+        app.Logger.LogWarning(ex, "Intervals.icu returned an invalid wellness response");
+        return Results.Problem(statusCode: StatusCodes.Status502BadGateway, detail: "Intervals.icu returned invalid wellness data.");
+    }
+})
+.WithName("SyncIntervalsWellness");
 
 app.MapPut("/api/wellness/{date}/weight", async (string date, ManualWeightRequest request, IWellnessRepository repository) =>
 {
@@ -1058,3 +1094,4 @@ app.MapDefaultEndpoints();
 await app.RunAsync();
 
 public record UpdateActivityRequest(string? Title, string? ActivityType);
+public record IntervalsSyncRequest(DateOnly? From, DateOnly? To);

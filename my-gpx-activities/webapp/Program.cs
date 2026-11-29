@@ -38,6 +38,7 @@ builder.Services.AddTransient<HeatMapApiClient>();
 builder.Services.AddTransient<ActivityApiClient>();
 builder.Services.AddTransient<WellnessApiClient>();
 builder.Services.AddTransient<WeeklyRhythmApiClient>();
+builder.Services.AddTransient<IntervalsApiClient>();
 
 // Add services to the container.
 builder.Services.AddRazorComponents()
