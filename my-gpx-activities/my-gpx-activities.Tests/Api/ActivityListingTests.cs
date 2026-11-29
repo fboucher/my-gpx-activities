@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Aspire.Hosting;
 using Microsoft.Extensions.Logging;
+using my_gpx_activities.ApiService.Data;
+using my_gpx_activities.ApiService.Models;
 
 namespace my_gpx_activities.Tests.Api;
 
@@ -48,7 +50,7 @@ public class ActivityListingTests
                 await using var connection = new Npgsql.NpgsqlConnection(connectionString);
                 await connection.OpenAsync();
                 await using var cmd = connection.CreateCommand();
-                cmd.CommandText = "TRUNCATE TABLE activities CASCADE; TRUNCATE TABLE import_errors CASCADE;";
+                cmd.CommandText = "TRUNCATE TABLE activities CASCADE; TRUNCATE TABLE import_errors CASCADE; TRUNCATE TABLE daily_wellness;";
                 await cmd.ExecuteNonQueryAsync();
             }
         }
@@ -94,6 +96,52 @@ public class ActivityListingTests
         Assert.That(patch.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         var visible = await client.GetFromJsonAsync<JsonElement>("/api/activities/heatmap");
         Assert.That(visible.EnumerateArray().Any(a => a.GetProperty("activityId").GetGuid() == id), Is.True);
+    }
+
+    [Test]
+    public async Task Wellness_ManualWeightAndSync_PreservesManualWeightAndOtherMetrics()
+    {
+        var connectionString = await _app!.GetConnectionStringAsync("gpxactivities");
+        await using var dataSource = Npgsql.NpgsqlDataSource.Create(connectionString!);
+        var repository = new WellnessRepository(new DatabaseConnectionFactory(dataSource));
+        var day = new DateOnly(2026, 1, 2);
+        await repository.UpsertAutomatedAsync(new DailyWellness
+        {
+            Date = day, WeightKg = 82, WeightSource = "IntervalsIcu", SleepSeconds = 21000, Steps = 3000
+        });
+        var response = await _httpClient!.PutAsJsonAsync("/api/wellness/2026-01-02/weight", new { WeightKg = 80.0 });
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        await repository.UpsertAutomatedAsync(new DailyWellness { Date = day, WeightKg = null, Steps = 4000 });
+        await repository.UpsertAutomatedAsync(new DailyWellness { Date = day, WeightKg = 90, WeightSource = "IntervalsIcu" });
+        var record = (await repository.GetRangeAsync(day, day)).Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(record.WeightKg, Is.EqualTo(80));
+            Assert.That(record.WeightSource, Is.EqualTo("Manual"));
+            Assert.That(record.SleepSeconds, Is.EqualTo(21000));
+            Assert.That(record.Steps, Is.EqualTo(4000));
+        });
+    }
+
+    [Test]
+    public async Task Wellness_Query_IncludesLookbackAndValidatesRequests()
+    {
+        var client = _httpClient!;
+        await client.PutAsJsonAsync("/api/wellness/2026-01-01/weight", new { WeightKg = 80.0 });
+        await client.PutAsJsonAsync("/api/wellness/2026-01-05/weight", new { WeightKg = 78.0 });
+        await client.PutAsJsonAsync("/api/wellness/2026-01-08/weight", new { WeightKg = 77.0 });
+        var result = await client.GetFromJsonAsync<JsonElement>("/api/wellness?from=2026-01-05&to=2026-01-08");
+        var entries = result.GetProperty("entries").EnumerateArray().ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(entries.Length, Is.EqualTo(2));
+            Assert.That(entries[0].GetProperty("movingAverage7dKg").GetDouble(), Is.EqualTo(79).Within(0.001));
+            Assert.That(entries[1].GetProperty("movingAverage7dKg").GetDouble(), Is.EqualTo(77.5).Within(0.001));
+            Assert.That(result.GetProperty("weeklyRateOfChangeKg").GetDouble(), Is.EqualTo(-7.0 / 3).Within(0.001));
+        });
+        Assert.That((await client.GetAsync("/api/wellness?from=2026-01-08&to=2026-01-05")).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await client.PutAsJsonAsync("/api/wellness/2026-01-05/weight", new { WeightKg = 0 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await client.PutAsJsonAsync("/api/wellness/invalid/weight", new { WeightKg = 70 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
     }
 
     [Test]

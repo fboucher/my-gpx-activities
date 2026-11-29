@@ -1,0 +1,85 @@
+@using webapp.Services
+@inject WellnessApiClient WellnessApiClient
+@inject IDialogService DialogService
+
+<MudCard Class="mb-4">
+    <MudCardHeader>
+        <CardHeaderContent><MudText Typo="Typo.h5">Weight Trend</MudText></CardHeaderContent>
+        <CardHeaderActions><MudButton Color="Color.Primary" OnClick="LogWeightAsync">Log Weight</MudButton></CardHeaderActions>
+    </MudCardHeader>
+    <MudCardContent>
+        <MudSelect T="string" Value="@period" ValueChanged="ChangePeriodAsync" Label="Timeframe">
+            <MudSelectItem Value="@("30d")">30 days</MudSelectItem>
+            <MudSelectItem Value="@("90d")">90 days</MudSelectItem>
+            <MudSelectItem Value="@("Season")">Season (year to date)</MudSelectItem>
+        </MudSelect>
+        @if (error != null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mt-4">@error</MudAlert>
+        }
+        else if (trend == null)
+        {
+            <MudProgressCircular Indeterminate="true" />
+        }
+        else if (series.Count == 0)
+        {
+            <MudText Class="mt-4">No weights in this timeframe. Log your first weight to see a trend.</MudText>
+        }
+        else
+        {
+            <MudChart ChartType="ChartType.Line" ChartSeries="@series" XAxisLabels="@labels" Width="100%" Height="300px" />
+            <MudText>Weekly change: @(trend.WeeklyRateOfChangeKg?.ToString("+0.0;-0.0;0.0") ?? "—") kg/week</MudText>
+        }
+    </MudCardContent>
+</MudCard>
+
+@code {
+    private string period = "30d";
+    private WellnessApiClient.Trend? trend;
+    private string? error;
+    private List<ChartSeries> series = [];
+    private string[] labels = [];
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task ChangePeriodAsync(string value)
+    {
+        period = value;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var from = period switch
+        {
+            "90d" => today.AddDays(-89),
+            "Season" => new DateOnly(today.Year, 1, 1),
+            _ => today.AddDays(-29)
+        };
+        try
+        {
+            error = null;
+            trend = await WellnessApiClient.GetTrendAsync(from, today);
+            var weights = trend.Entries.Where(x => x.Wellness.WeightKg.HasValue).ToList();
+            labels = weights.Select(x => x.Wellness.Date.ToString("MMM d")).ToArray();
+            series = weights.Count == 0 ? [] :
+            [
+                new ChartSeries { Name = "Weight (kg)", Data = weights.Select(x => x.Wellness.WeightKg!.Value).ToArray() },
+                new ChartSeries { Name = "7-day average", Data = weights.Select(x => x.MovingAverage7dKg!.Value).ToArray() }
+            ];
+        }
+        catch (HttpRequestException)
+        {
+            error = "Could not load wellness data. Please reload the page.";
+        }
+    }
+
+    private async Task LogWeightAsync()
+    {
+        var dialog = await DialogService.ShowAsync<LogWeightDialog>("Log Weight");
+        var result = await dialog.Result;
+        if (result is { Canceled: false })
+            await LoadAsync();
+    }
+}

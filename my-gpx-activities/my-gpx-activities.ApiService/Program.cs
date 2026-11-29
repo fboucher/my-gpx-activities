@@ -21,6 +21,7 @@ builder.Services.AddScoped<IDatabaseConnectionFactory, DatabaseConnectionFactory
 builder.Services.AddScoped<IDatabaseInitializer, DatabaseInitializer>();
 builder.Services.AddScoped<IActivityRepository, ActivityRepository>();
 builder.Services.AddScoped<IActivityTypeRepository, ActivityTypeRepository>();
+builder.Services.AddScoped<IWellnessRepository, WellnessRepository>();
 builder.Services.AddScoped<IActivityMetricsService, ActivityMetricsService>();
 builder.Services.AddScoped<IGpxParserService, GpxParserService>();
 builder.Services.AddScoped<IFitParserService, FitParserService>();
@@ -91,6 +92,34 @@ async Task PostImportProcessing(Guid activityId, string activityType, List<doubl
 }
 
 app.MapGet("/", () => "GPX Activities API is running. Use /api endpoints for activity management.");
+
+app.MapPut("/api/wellness/{date}/weight", async (string date, ManualWeightRequest request, IWellnessRepository repository) =>
+{
+    if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var day) || day > DateOnly.FromDateTime(DateTime.UtcNow) ||
+        !double.IsFinite(request.WeightKg) || request.WeightKg <= 0 || request.WeightKg > 500)
+        return Results.Problem(statusCode: StatusCodes.Status400BadRequest,
+            detail: "Provide a valid date no later than today and a weight greater than 0 and at most 500 kg.");
+
+    await repository.UpsertManualWeightAsync(day, request.WeightKg);
+    return Results.NoContent();
+})
+.WithName("LogWeight");
+
+app.MapGet("/api/wellness", async (string? from, string? to, IWellnessRepository repository) =>
+{
+    if (!DateOnly.TryParseExact(from, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var start) ||
+        !DateOnly.TryParseExact(to, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var end) || start > end)
+        return Results.Problem(statusCode: StatusCodes.Status400BadRequest,
+            detail: "Provide a valid from and to date in yyyy-MM-dd format, with from no later than to.");
+
+    var lookback = DateOnly.FromDayNumber(Math.Max(0, start.DayNumber - 6));
+    var records = await repository.GetRangeAsync(lookback, end);
+    return Results.Ok(WeightTrend.Calculate(records, start, end));
+})
+.WithName("GetWellnessTrend");
 
 app.MapGet("/api/activity-types", async (IActivityTypeRepository repository) =>
 {
