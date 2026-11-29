@@ -78,6 +78,20 @@ public class DatabaseInitializer : IDatabaseInitializer
                     CREATE INDEX IF NOT EXISTS idx_activities_activity_type ON activities(activity_type);
                     """);
 
+                await connection.ExecuteAsync("""
+                    CREATE TABLE IF NOT EXISTS daily_wellness (
+                        date DATE PRIMARY KEY,
+                        weight_kg DOUBLE PRECISION,
+                        weight_source VARCHAR(20),
+                        sleep_seconds INTEGER,
+                        sleep_score DOUBLE PRECISION,
+                        resting_hr DOUBLE PRECISION,
+                        hrv DOUBLE PRECISION,
+                        steps INTEGER,
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+                    );
+                    """);
+
                 // Create import_errors table
                 await connection.ExecuteAsync("""
                     CREATE TABLE IF NOT EXISTS import_errors (
