@@ -74,6 +74,14 @@ public class FitParserService : IFitParserService
                     if (point != null)
                         results.Add(point);
                 }
+                else if (compDef.GlobalMessageNumber == 18) // FIT session message
+                {
+                    ReadSportFields(data, ref pos, compDef, dataEnd, isCompressed: true, sportFieldNum: 5, subSportFieldNum: 6, ref sessionSport, ref sessionSubSport);
+                }
+                else if (compDef.GlobalMessageNumber == 12) // FIT sport message
+                {
+                    ReadSportFields(data, ref pos, compDef, dataEnd, isCompressed: true, sportFieldNum: 0, subSportFieldNum: 1, ref sportMsgSport, ref sportMsgSubSport);
+                }
                 else
                 {
                     foreach (var field in compDef.Fields)
@@ -137,25 +145,11 @@ public class FitParserService : IFitParserService
                 }
                 else if (def.GlobalMessageNumber == 18) // FIT session message
                 {
-                    foreach (var field in def.Fields)
-                    {
-                        if (field.FieldDefNum == 5 && field.Size == 1 && data[pos] != FitInvalidUint8)
-                            sessionSport ??= data[pos];
-                        else if (field.FieldDefNum == 6 && field.Size == 1 && data[pos] != FitInvalidUint8)
-                            sessionSubSport ??= data[pos];
-                        pos += field.Size;
-                    }
+                    ReadSportFields(data, ref pos, def, dataEnd, isCompressed: false, sportFieldNum: 5, subSportFieldNum: 6, ref sessionSport, ref sessionSubSport);
                 }
                 else if (def.GlobalMessageNumber == 12) // FIT sport message
                 {
-                    foreach (var field in def.Fields)
-                    {
-                        if (field.FieldDefNum == 0 && field.Size == 1 && data[pos] != FitInvalidUint8)
-                            sportMsgSport ??= data[pos];
-                        else if (field.FieldDefNum == 1 && field.Size == 1 && data[pos] != FitInvalidUint8)
-                            sportMsgSubSport ??= data[pos];
-                        pos += field.Size;
-                    }
+                    ReadSportFields(data, ref pos, def, dataEnd, isCompressed: false, sportFieldNum: 0, subSportFieldNum: 1, ref sportMsgSport, ref sportMsgSubSport);
                 }
                 else
                 {
@@ -175,6 +169,37 @@ public class FitParserService : IFitParserService
         }
 
         return results;
+    }
+
+    private static void ReadSportFields(
+        byte[] data,
+        ref int pos,
+        LocalMessageDef def,
+        int dataEnd,
+        bool isCompressed,
+        int sportFieldNum,
+        int subSportFieldNum,
+        ref byte? sport,
+        ref byte? subSport)
+    {
+        foreach (var field in def.Fields)
+        {
+            if (isCompressed && field.FieldDefNum == 253)
+                continue; // timestamp not present in compressed payload
+
+            if (pos + field.Size > dataEnd)
+            {
+                pos = dataEnd;
+                return;
+            }
+
+            if (field.FieldDefNum == sportFieldNum && field.Size == 1 && data[pos] != FitInvalidUint8)
+                sport ??= data[pos];
+            else if (field.FieldDefNum == subSportFieldNum && field.Size == 1 && data[pos] != FitInvalidUint8)
+                subSport ??= data[pos];
+
+            pos += field.Size;
+        }
     }
 
     private static FitDataPoint? ReadRecordFields(
@@ -218,7 +243,7 @@ public class FitParserService : IFitParserService
             else if (field.FieldDefNum == 0 && field.Size == 4) // position_lat (semicircles, sint32)
             {
                 var raw = ReadInt32(data, pos, def.BigEndian);
-                if (raw != FitInvalidSint32 && raw != int.MinValue)
+                if (raw != FitInvalidSint32)
                 {
                     var deg = raw * SemicirclesToDegrees;
                     if (deg is >= -90.0 and <= 90.0)
@@ -228,7 +253,7 @@ public class FitParserService : IFitParserService
             else if (field.FieldDefNum == 1 && field.Size == 4) // position_long (semicircles, sint32)
             {
                 var raw = ReadInt32(data, pos, def.BigEndian);
-                if (raw != FitInvalidSint32 && raw != int.MinValue)
+                if (raw != FitInvalidSint32)
                 {
                     var deg = raw * SemicirclesToDegrees;
                     if (deg is >= -180.0 and <= 180.0)
@@ -316,8 +341,8 @@ public class FitParserService : IFitParserService
             42 => "Rafting",
             43 => "Windsurf",
             44 => "Kitesurf",
-            49 => "Stair Stepper",        // floor_climbing
-            53 => "HIIT",
+            48 => "Stair Stepper",        // floor_climbing
+            62 => "HIIT",
             _ => null
         };
     }

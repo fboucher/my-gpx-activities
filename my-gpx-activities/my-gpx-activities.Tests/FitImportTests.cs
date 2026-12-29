@@ -325,4 +325,91 @@ public class FitImportTests
             "Indoor FIT file with 0x7FFFFFFF sentinels should not produce GPS coordinates");
         Assert.That(points[0].Sport, Is.EqualTo("Indoor Cycling"));
     }
+
+    [Test]
+    public async Task ParseFitAsync_AntimeridianLongitudeIntMinValue_IsValidNegative180()
+    {
+        var fitBytes = BuildFitWithGps(
+            lat: 45.0,
+            lon: -180.0,
+            ele: 10.0,
+            time: new DateTime(2026, 7, 26, 17, 0, 0, DateTimeKind.Utc),
+            bigEndian: true);
+        using var stream = new MemoryStream(fitBytes);
+
+        var points = await _service.ParseFitAsync(stream);
+
+        Assert.That(points, Has.Exactly(1).Items);
+        Assert.That(points[0].Latitude, Is.EqualTo(45.0).Within(0.001));
+        Assert.That(points[0].Longitude, Is.EqualTo(-180.0).Within(0.0001));
+    }
+
+    [Test]
+    public async Task ParseFitAsync_CompressedTimestampSessionMessage_ExtractsSport()
+    {
+        var records = new List<byte>();
+
+        // Definition: local type 0, global msg 20 (record) with timestamp
+        records.Add(0x40); records.Add(0x00); records.Add(0x00);
+        records.Add(20); records.Add(0x00); records.Add(1);
+        records.Add(253); records.Add(4); records.Add(0x86);
+
+        // Data: local type 0, timestamp = 1_000_000
+        records.Add(0x00);
+        uint ts = 1_000_000;
+        records.Add((byte)(ts & 0xFF));
+        records.Add((byte)((ts >> 8) & 0xFF));
+        records.Add((byte)((ts >> 16) & 0xFF));
+        records.Add((byte)((ts >> 24) & 0xFF));
+
+        // Definition: local type 1, global msg 18 (session) with timestamp (253), sport (5), sub_sport (6)
+        records.Add(0x41); records.Add(0x00); records.Add(0x00);
+        records.Add(18); records.Add(0x00); records.Add(3);
+        records.Add(253); records.Add(4); records.Add(0x86);
+        records.Add(5); records.Add(1); records.Add(0x00);
+        records.Add(6); records.Add(1); records.Add(0x00);
+
+        // Compressed timestamp header: bit7=1, localType=1 (bits 6..5 = 01 -> 0x20), timeOffset=5
+        records.Add(0x80 | 0x20 | 0x05);
+        // Timestamp (253) omitted in compressed payload; only sport=2 (Cycling), sub_sport=0
+        records.Add(2);
+        records.Add(0);
+
+        var dataBytes = records.ToArray();
+        var dataSize = (uint)dataBytes.Length;
+        var header = new byte[14];
+        header[0] = 14; header[1] = 0x10; header[2] = 0x08; header[3] = 0x64;
+        header[4] = (byte)(dataSize & 0xFF);
+        header[5] = (byte)((dataSize >> 8) & 0xFF);
+        header[6] = (byte)((dataSize >> 16) & 0xFF);
+        header[7] = (byte)((dataSize >> 24) & 0xFF);
+        header[8] = (byte)'.'; header[9] = (byte)'F'; header[10] = (byte)'I'; header[11] = (byte)'T';
+
+        using var stream = new MemoryStream([.. header, .. dataBytes]);
+        var points = await _service.ParseFitAsync(stream);
+
+        Assert.That(points, Has.Exactly(1).Items);
+        Assert.That(points[0].Sport, Is.EqualTo("Cycling"));
+    }
+
+    [TestCase((byte)48, "Stair Stepper")]
+    [TestCase((byte)62, "HIIT")]
+    [TestCase((byte)49, null)]
+    [TestCase((byte)53, null)]
+    public async Task ParseFitAsync_FloorClimbingAndHiitUseCorrectFitSportIds(byte sportId, string? expectedSport)
+    {
+        var fitBytes = BuildFitWithGps(
+            lat: 45.38405,
+            lon: -73.92235,
+            ele: 30.0,
+            time: new DateTime(2026, 7, 26, 17, 0, 0, DateTimeKind.Utc),
+            bigEndian: true,
+            sessionSport: sportId);
+        using var stream = new MemoryStream(fitBytes);
+
+        var points = await _service.ParseFitAsync(stream);
+
+        Assert.That(points, Has.Exactly(1).Items);
+        Assert.That(points[0].Sport, Is.EqualTo(expectedSport));
+    }
 }
