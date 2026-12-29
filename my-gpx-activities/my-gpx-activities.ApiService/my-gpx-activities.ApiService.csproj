@@ -14,7 +14,7 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.1" />
     <PackageReference Include="Dapper" Version="2.1.*" />
     <PackageReference Include="Npgsql" Version="10.0.*" />
-    <PackageReference Include="Aspire.Npgsql" Version="13.1.0" />
+    <PackageReference Include="Aspire.Npgsql" Version="17.0.0" />
   </ItemGroup>
 
 </Project>
