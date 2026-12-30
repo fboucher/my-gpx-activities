@@ -64,7 +64,7 @@ public class ActivityListingTests
                 await connection.OpenAsync();
                 await using var cmd = connection.CreateCommand();
                 cmd.CommandText = """
-                    TRUNCATE TABLE activities CASCADE; TRUNCATE TABLE import_errors CASCADE; TRUNCATE TABLE daily_wellness;
+                    TRUNCATE TABLE activities CASCADE; TRUNCATE TABLE import_errors CASCADE; TRUNCATE TABLE daily_wellness; TRUNCATE TABLE app_settings;
                     UPDATE intervals_sync_status SET last_success_at = NULL, last_attempt_at = NULL,
                         last_attempt_status = 'Never', last_error = NULL, last_wellness_count = 0,
                         last_activities_imported = 0, last_activities_skipped = 0 WHERE id = 1;
@@ -573,10 +573,15 @@ public class ActivityListingTests
     public async Task TargetWeight_SetGetAndClear_RoundTripsAndValidates()
     {
         var client = _httpClient!;
+        var initial = await client.GetFromJsonAsync<JsonElement>("/api/settings/target-weight");
+        Assert.That(initial.GetProperty("targetWeightKg").ValueKind, Is.EqualTo(JsonValueKind.Null));
         Assert.That((await client.PutAsJsonAsync("/api/settings/target-weight", new { targetWeightKg = 78.5 })).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
         var current = await client.GetFromJsonAsync<JsonElement>("/api/settings/target-weight");
         Assert.That(current.GetProperty("targetWeightKg").GetDouble(), Is.EqualTo(78.5));
+        Assert.That((await client.PutAsJsonAsync("/api/settings/target-weight", new { targetWeightKg = 80.25 })).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
         Assert.That((await client.PutAsJsonAsync("/api/settings/target-weight", new { targetWeightKg = 5 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        var updated = await client.GetFromJsonAsync<JsonElement>("/api/settings/target-weight");
+        Assert.That(updated.GetProperty("targetWeightKg").GetDouble(), Is.EqualTo(80.25));
         Assert.That((await client.PutAsJsonAsync("/api/settings/target-weight", new { targetWeightKg = (double?)null })).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
         var cleared = await client.GetFromJsonAsync<JsonElement>("/api/settings/target-weight");
         Assert.That(cleared.GetProperty("targetWeightKg").ValueKind, Is.EqualTo(JsonValueKind.Null));
