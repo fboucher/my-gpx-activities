@@ -1,6 +1,7 @@
 @using webapp.Services
 @inject WeeklyRhythmApiClient Client
 @inject IDialogService DialogService
+@inject IJSRuntime JS
 
 <MudCard Class="mb-4">
     <MudCardHeader>
@@ -8,7 +9,7 @@
             <MudText Typo="Typo.h5">Weekly Rhythm</MudText>
             @if (summary != null)
             {
-                <MudText Typo="Typo.caption">@summary.WeekStart.ToString("MMM d") – @summary.WeekEnd.ToString("MMM d") (UTC)</MudText>
+                <MudText Typo="Typo.caption">@summary.WeekStart.ToString("MMM d") – @summary.WeekEnd.ToString("MMM d")</MudText>
             }
         </CardHeaderContent>
         <CardHeaderActions><MudButton OnClick="EditGoalsAsync">Edit goals</MudButton></CardHeaderActions>
@@ -28,7 +29,7 @@
             <div style="display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px" class="mb-3">
                 @foreach (var day in summary.Days)
                 {
-                    var isToday = day.Date == DateOnly.FromDateTime(DateTime.Now);
+                    var isToday = day.Date == DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(utcOffsetMinutes));
                     <MudPaper Class="@($"pa-1 text-center {(isToday ? "mud-theme-primary" : "")}")" Outlined="@(!isToday)">
                         <MudText Typo="Typo.caption">@day.Date.ToString("ddd")</MudText>
                         @if (day.ActivityCount == 0)
@@ -65,11 +66,21 @@
     private WeeklyRhythmApiClient.Summary? summary;
     private string? error;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    private int utcOffsetMinutes;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { utcOffsetMinutes = await JS.InvokeAsync<int>("getUtcOffsetMinutes"); }
+        catch (JSException) { }
+        catch (InvalidOperationException) { }
+        await LoadAsync();
+        StateHasChanged();
+    }
 
     private async Task LoadAsync()
     {
-        try { error = null; summary = await Client.GetSummaryAsync(); }
+        try { error = null; summary = await Client.GetSummaryAsync(utcOffsetMinutes); }
         catch (HttpRequestException) { error = "Could not load weekly rhythm."; }
     }
 

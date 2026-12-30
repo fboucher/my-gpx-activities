@@ -40,19 +40,20 @@ public class WeeklyGoalRepository(IDatabaseConnectionFactory factory)
         return await connection.ExecuteAsync("DELETE FROM weekly_goals WHERE id = @Id", new { Id = id }) > 0;
     }
 
-    public async Task<IReadOnlyList<DailyActivityCount>> GetActivityCountsAsync(DateOnly from, DateOnly to)
+    public async Task<IReadOnlyList<DailyActivityCount>> GetActivityCountsAsync(DateOnly from, DateOnly to, int utcOffsetMinutes = 0)
     {
         await using var connection = await factory.CreateConnectionAsync();
         var counts = await connection.QueryAsync<DailyActivityCount>("""
-            SELECT (start_date_time AT TIME ZONE 'UTC')::date AS "Date",
+            SELECT ((start_date_time AT TIME ZONE 'UTC') + make_interval(mins => @Offset))::date AS "Date",
                    activity_type AS "ActivityType", COUNT(*)::int AS "Count"
             FROM activities
             WHERE start_date_time >= @From AND start_date_time < @End
-            GROUP BY (start_date_time AT TIME ZONE 'UTC')::date, activity_type
+            GROUP BY ((start_date_time AT TIME ZONE 'UTC') + make_interval(mins => @Offset))::date, activity_type
             """, new
         {
-            From = from.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
-            End = to.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)
+            From = from.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc).AddMinutes(-utcOffsetMinutes),
+            End = to.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc).AddMinutes(-utcOffsetMinutes),
+            Offset = utcOffsetMinutes
         });
         return counts.ToList();
     }

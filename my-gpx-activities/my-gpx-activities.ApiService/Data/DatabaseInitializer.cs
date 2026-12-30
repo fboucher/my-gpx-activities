@@ -95,6 +95,13 @@ public class DatabaseInitializer : IDatabaseInitializer
                     """);
 
                 await connection.ExecuteAsync("""
+                    CREATE TABLE IF NOT EXISTS app_settings (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL
+                    );
+                    """);
+
+                await connection.ExecuteAsync("""
                     CREATE TABLE IF NOT EXISTS intervals_sync_status (
                         id INTEGER PRIMARY KEY CHECK (id = 1),
                         last_success_at TIMESTAMP WITH TIME ZONE,

@@ -24,6 +24,7 @@ builder.Services.AddScoped<IActivityTypeRepository, ActivityTypeRepository>();
 builder.Services.AddScoped<IWellnessRepository, WellnessRepository>();
 builder.Services.AddScoped<IntervalsSyncStatusRepository>();
 builder.Services.AddScoped<WeeklyGoalRepository>();
+builder.Services.AddScoped<SettingsRepository>();
 builder.Services.Configure<IntervalsIcuOptions>(builder.Configuration.GetSection("IntervalsIcu"));
 builder.Services.AddHttpClient<IntervalsIcuClient>(client =>
 {
@@ -114,9 +115,12 @@ app.MapDelete("/api/weekly-goals/{id:guid}", async (Guid id, WeeklyGoalRepositor
     await repository.DeleteAsync(id) ? Results.NoContent() : Results.NotFound())
     .WithName("DeleteWeeklyGoal");
 
-app.MapGet("/api/weekly-summary", async (string? weekOf, WeeklyGoalRepository goals, IWellnessRepository wellness) =>
+app.MapGet("/api/weekly-summary", async (string? weekOf, int? utcOffsetMinutes, WeeklyGoalRepository goals, IWellnessRepository wellness) =>
 {
-    var date = DateOnly.FromDateTime(DateTime.UtcNow);
+    var offset = utcOffsetMinutes ?? 0;
+    if (offset is < -840 or > 840)
+        return Results.BadRequest("utcOffsetMinutes must be between -840 and 840.");
+    var date = DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(offset));
     if (weekOf != null && !DateOnly.TryParseExact(weekOf, "yyyy-MM-dd",
             System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out date))
         return Results.BadRequest("weekOf must be a date in yyyy-MM-dd format.");
@@ -125,7 +129,7 @@ app.MapGet("/api/weekly-summary", async (string? weekOf, WeeklyGoalRepository go
         return Results.BadRequest("The requested week is outside the supported date range.");
     var end = start.AddDays(6);
     var summary = WeeklyRhythm.Summarize(start, await goals.GetGoalsAsync(),
-        await goals.GetActivityCountsAsync(start, end), await wellness.GetRangeAsync(start, end));
+        await goals.GetActivityCountsAsync(start, end, offset), await wellness.GetRangeAsync(start, end));
     return Results.Ok(summary);
 }).WithName("GetWeeklySummary");
 app.MapGet("/api/intervals/status", async (IntervalsSyncService sync) => Results.Ok(await sync.GetStatusAsync()))
@@ -161,7 +165,7 @@ app.MapPost("/api/intervals/sync", async (IntervalsSyncRequest request, Interval
 app.MapPut("/api/wellness/{date}/weight", async (string date, ManualWeightRequest request, IWellnessRepository repository) =>
 {
     if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
-            System.Globalization.DateTimeStyles.None, out var day) || day > DateOnly.FromDateTime(DateTime.UtcNow) ||
+            System.Globalization.DateTimeStyles.None, out var day) || day > DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1) ||
         !double.IsFinite(request.WeightKg) || request.WeightKg <= 0 || request.WeightKg > 500)
         return Results.Problem(statusCode: StatusCodes.Status400BadRequest,
             detail: "Provide a valid date no later than today and a weight greater than 0 and at most 500 kg.");
@@ -185,6 +189,19 @@ app.MapGet("/api/wellness", async (string? from, string? to, IWellnessRepository
     return Results.Ok(WeightTrend.Calculate(records, start, end));
 })
 .WithName("GetWellnessTrend");
+
+app.MapGet("/api/settings/target-weight", async (SettingsRepository settings) =>
+    Results.Ok(new TargetWeightResponse(await settings.GetDoubleAsync(SettingsRepository.TargetWeightKey))))
+    .WithName("GetTargetWeight");
+
+app.MapPut("/api/settings/target-weight", async (TargetWeightResponse request, SettingsRepository settings) =>
+{
+    if (request.TargetWeightKg is { } kg && (!double.IsFinite(kg) || kg < 20 || kg > 500))
+        return Results.Problem(statusCode: StatusCodes.Status400BadRequest,
+            detail: "Target weight must be between 20 and 500 kg.");
+    await settings.SetDoubleAsync(SettingsRepository.TargetWeightKey, request.TargetWeightKg);
+    return Results.NoContent();
+}).WithName("SetTargetWeight");
 
 app.MapGet("/api/activity-types", async (IActivityTypeRepository repository) =>
 {

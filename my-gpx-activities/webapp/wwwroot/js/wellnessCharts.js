@@ -52,3 +52,5 @@ window.renderWellnessCharts = (labels, restingHr, hrv, sleepHours) => {
         });
     }
 };
+
+window.getUtcOffsetMinutes = () => -new Date().getTimezoneOffset();

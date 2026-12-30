@@ -11,8 +11,8 @@ public class WeeklyRhythmApiClient(IHttpClientFactory factory)
     public record Progress(Goal Goal, int CompletedSessions);
     public record Summary(DateOnly WeekStart, DateOnly WeekEnd, List<Day> Days, List<Progress> Goals, double? AverageSteps);
 
-    public async Task<Summary> GetSummaryAsync() =>
-        await _client.GetFromJsonAsync<Summary>("/api/weekly-summary")
+    public async Task<Summary> GetSummaryAsync(int utcOffsetMinutes = 0) =>
+        await _client.GetFromJsonAsync<Summary>($"/api/weekly-summary?utcOffsetMinutes={utcOffsetMinutes}")
         ?? throw new InvalidOperationException("The weekly summary was empty.");
 
     public async Task<List<Goal>> GetGoalsAsync() =>

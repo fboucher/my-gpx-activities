@@ -538,6 +538,42 @@ public class ActivityListingTests
     }
 
     [Test]
+    public async Task WeeklySummary_WithUtcOffset_GroupsLateActivitiesIntoLocalDay()
+    {
+        var client = _httpClient!;
+        // 2026-03-02 03:30Z is still Sunday 2026-03-01 at UTC-5 (previous week), but Monday in UTC.
+        var create = await client.PostAsJsonAsync("/api/activities/manual", new
+        {
+            activityType = "Strength", startDateTime = "2026-03-02T03:30:00Z", durationSeconds = 600, isIndoor = true
+        });
+        Assert.That(create.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        var utc = await client.GetFromJsonAsync<JsonElement>("/api/weekly-summary?weekOf=2026-03-02");
+        var local = await client.GetFromJsonAsync<JsonElement>("/api/weekly-summary?weekOf=2026-03-02&utcOffsetMinutes=-300");
+        var previousLocal = await client.GetFromJsonAsync<JsonElement>("/api/weekly-summary?weekOf=2026-03-01&utcOffsetMinutes=-300");
+        int Total(JsonElement s) => s.GetProperty("days").EnumerateArray().Sum(d => d.GetProperty("activityCount").GetInt32());
+        Assert.Multiple(() =>
+        {
+            Assert.That(utc.GetProperty("days")[0].GetProperty("activityCount").GetInt32(), Is.GreaterThanOrEqualTo(1));
+            Assert.That(local.GetProperty("days")[0].GetProperty("activityCount").GetInt32(), Is.Zero);
+            Assert.That(previousLocal.GetProperty("days")[6].GetProperty("activityCount").GetInt32(), Is.GreaterThanOrEqualTo(1));
+        });
+        Assert.That((await client.GetAsync("/api/weekly-summary?utcOffsetMinutes=5000")).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    }
+
+    [Test]
+    public async Task TargetWeight_SetGetAndClear_RoundTripsAndValidates()
+    {
+        var client = _httpClient!;
+        Assert.That((await client.PutAsJsonAsync("/api/settings/target-weight", new { targetWeightKg = 78.5 })).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        var current = await client.GetFromJsonAsync<JsonElement>("/api/settings/target-weight");
+        Assert.That(current.GetProperty("targetWeightKg").GetDouble(), Is.EqualTo(78.5));
+        Assert.That((await client.PutAsJsonAsync("/api/settings/target-weight", new { targetWeightKg = 5 })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await client.PutAsJsonAsync("/api/settings/target-weight", new { targetWeightKg = (double?)null })).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        var cleared = await client.GetFromJsonAsync<JsonElement>("/api/settings/target-weight");
+        Assert.That(cleared.GetProperty("targetWeightKg").ValueKind, Is.EqualTo(JsonValueKind.Null));
+    }
+
+    [Test]
     public async Task ManualActivity_CreateAndRetrieve_PreservesNonGpsMetadata()
     {
         var cancellationToken = TestContext.CurrentContext.CancellationToken;
