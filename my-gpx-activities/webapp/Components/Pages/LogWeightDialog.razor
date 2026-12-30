@@ -1,10 +1,11 @@
 @using webapp.Services
 @inject WellnessApiClient WellnessApiClient
+@inject IJSRuntime JS
 
 <MudDialog>
     <DialogContent>
         <MudStack Spacing="3">
-            <MudDatePicker @bind-Date="date" Label="Date (UTC)" MaxDate="@DateTime.UtcNow.Date" Required="true" />
+            <MudDatePicker @bind-Date="date" Label="Date" MaxDate="@LocalToday" Required="true" />
             <MudNumericField T="double" @bind-Value="weight" Label="Weight (kg)" Min="0" Max="500" />
             @if (error != null)
             {
@@ -20,7 +21,19 @@
 
 @code {
     [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    private int utcOffsetMinutes;
+    private DateTime LocalToday => DateTime.UtcNow.AddMinutes(utcOffsetMinutes).Date;
     private DateTime? date = DateTime.UtcNow.Date;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { utcOffsetMinutes = await JS.InvokeAsync<int>("getUtcOffsetMinutes"); }
+        catch (JSException) { return; }
+        catch (InvalidOperationException) { return; }
+        date = LocalToday;
+        StateHasChanged();
+    }
     private double weight;
     private string? error;
     private bool saving;
@@ -29,7 +42,7 @@
 
     private async Task SaveAsync()
     {
-        if (date == null || date.Value.Date > DateTime.UtcNow.Date || !double.IsFinite(weight) || weight <= 0 || weight > 500)
+        if (date == null || date.Value.Date > LocalToday || !double.IsFinite(weight) || weight <= 0 || weight > 500)
         {
             error = "Choose today or a past date and a weight greater than 0 and at most 500 kg.";
             return;

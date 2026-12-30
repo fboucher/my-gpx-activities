@@ -19,6 +19,7 @@ A .NET 10 Aspire application for managing personal GPX files. Upload, view, and 
 - View activity details and analytics  
 - Interactive maps showing routes
 - Heart rate and cadence data support with FIT file merging
+- Training Hub (`/training`): weekly rhythm goals with a Mon–Sun strip, weight trend with an optional target line, resting HR/HRV and sleep trends, and Intervals.icu sync
 - Database persistence with PostgreSQL
 
 ## Prerequisites

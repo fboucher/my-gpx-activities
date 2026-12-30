@@ -1,5 +1,6 @@
 @page "/training"
 @inject IDialogService DialogService
+@inject IJSRuntime JS
 
 <PageTitle>Training Hub</PageTitle>
 
@@ -28,7 +29,17 @@
 @code {
     private string period = "30d";
     private int dashboardVersion;
-    private DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
+    private int utcOffsetMinutes;
+    private DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(utcOffsetMinutes));
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { utcOffsetMinutes = await JS.InvokeAsync<int>("getUtcOffsetMinutes"); }
+        catch (JSException) { return; }
+        catch (InvalidOperationException) { return; }
+        StateHasChanged();
+    }
     private DateOnly From => period switch
     {
         "90d" => Today.AddDays(-89),

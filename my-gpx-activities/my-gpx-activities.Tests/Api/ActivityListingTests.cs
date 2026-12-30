@@ -1,3 +1,4 @@
+using Aspire.Hosting.ApplicationModel;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -33,6 +34,14 @@ public class ActivityListingTests
             .CreateAsync<Projects.my_gpx_activities_AppHost>(cancellationToken);
 
         appHost.Services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+
+        // Keep tests hermetic: never use the developer's persistent Postgres volume or local Intervals.icu credentials.
+        var postgresResource = appHost.Resources.Single(r => r.Name == "postgres");
+        foreach (var mount in postgresResource.Annotations.OfType<ContainerMountAnnotation>().ToList())
+            postgresResource.Annotations.Remove(mount);
+        appHost.CreateResourceBuilder<Aspire.Hosting.Dotnet.DotnetProjectResource>("apiservice")
+            .WithEnvironment("IntervalsIcu__AthleteId", "")
+            .WithEnvironment("IntervalsIcu__ApiKey", "");
 
         _app = await appHost.BuildAsync(cancellationToken).WaitAsync(DefaultTimeout, cancellationToken);
         await _app.StartAsync(cancellationToken).WaitAsync(DefaultTimeout, cancellationToken);
