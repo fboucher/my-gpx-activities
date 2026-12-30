@@ -484,3 +484,20 @@ $RECYCLE.BIN/
 data/
 
 sample-data/
+
+.agents/**
+
+.claude/**
+
+.copilot/**
+
+.samples/**
+
+
+.squad/**
+
+**/appsettings.Development.json
+.github/skills/**
+skills-lock.json
+.mcp.json
+.github/copilot-instructions.md
