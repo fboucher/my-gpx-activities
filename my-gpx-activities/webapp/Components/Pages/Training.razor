@@ -17,22 +17,22 @@
     <MudSelect T="string" @bind-Value="period" Label="Timeframe" Style="max-width: 220px">
         <MudSelectItem Value="@("30d")">30 days</MudSelectItem>
         <MudSelectItem Value="@("90d")">90 days</MudSelectItem>
-        <MudSelectItem Value="@("Season")">Season (year to date)</MudSelectItem>
+        <MudSelectItem Value="@("Season")">Season (since Nov 1)</MudSelectItem>
     </MudSelect>
 </MudStack>
 <MudGrid>
-    <MudItem xs="12" md="6"><WeightTrendCard @key="dashboardVersion" From="@From" To="@Today" /></MudItem>
-    <MudItem xs="12" md="6"><WellnessMetricsCard @key="dashboardVersion" From="@From" To="@Today" /></MudItem>
+    <MudItem xs="12" lg="4"><WeightTrendCard @key="dashboardVersion" From="@From" To="@Today" /></MudItem>
+    <WellnessMetricsCard @key="dashboardVersion" From="@From" To="@Today" />
 </MudGrid>
 
 @code {
     private string period = "30d";
     private int dashboardVersion;
-    private DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
+    private DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
     private DateOnly From => period switch
     {
         "90d" => Today.AddDays(-89),
-        "Season" => new DateOnly(Today.Year, 1, 1),
+        "Season" => new DateOnly(Today.Month >= 11 ? Today.Year : Today.Year - 1, 11, 1),
         _ => Today.AddDays(-29)
     };
 

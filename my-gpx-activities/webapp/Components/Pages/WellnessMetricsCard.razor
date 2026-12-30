@@ -3,37 +3,54 @@
 @inject WellnessApiClient Client
 @inject IJSRuntime JS
 
-<MudCard Class="mb-4">
-    <MudCardHeader><CardHeaderContent><MudText Typo="Typo.h5">Resting HR &amp; HRV</MudText></CardHeaderContent></MudCardHeader>
-    <MudCardContent>
-        @if (error != null)
-        {
-            <MudAlert Severity="Severity.Error">@error</MudAlert>
-        }
-        else if (trend == null)
-        {
-            <MudProgressCircular Indeterminate="true" />
-        }
-        else if (!HasHeartData)
-        {
-            <MudText>No resting heart rate or HRV data in this timeframe.</MudText>
-        }
-        else
-        {
-            <div style="height: 280px"><canvas id="wellness-heart-chart"></canvas></div>
-        }
-    </MudCardContent>
-</MudCard>
-@if (trend != null && HasSleepData)
-{
-    <MudCard Class="mb-4">
-        <MudCardHeader><CardHeaderContent><MudText Typo="Typo.h5">Sleep</MudText></CardHeaderContent></MudCardHeader>
+<MudItem xs="12" lg="4">
+    <MudCard Class="mb-4 h-100">
+        <MudCardHeader><CardHeaderContent><MudText Typo="Typo.h5">Resting HR &amp; HRV</MudText></CardHeaderContent></MudCardHeader>
         <MudCardContent>
-            <div style="height: 280px"><canvas id="wellness-sleep-chart"></canvas></div>
-            <MudText Typo="Typo.caption">Reference: 6 hours</MudText>
+            @if (error != null)
+            {
+                <MudAlert Severity="Severity.Error">@error</MudAlert>
+                <MudButton Class="mt-2" OnClick="OnParametersSetAsync">Retry</MudButton>
+            }
+            else if (trend == null)
+            {
+                <MudProgressCircular Indeterminate="true" />
+            }
+            else if (!HasHeartData)
+            {
+                <MudText>No resting heart rate or HRV data in this timeframe.</MudText>
+            }
+            else
+            {
+                <div style="height: 280px"><canvas id="wellness-heart-chart"></canvas></div>
+            }
         </MudCardContent>
     </MudCard>
-}
+</MudItem>
+<MudItem xs="12" lg="4">
+    <MudCard Class="mb-4 h-100">
+        <MudCardHeader><CardHeaderContent><MudText Typo="Typo.h5">Sleep</MudText></CardHeaderContent></MudCardHeader>
+        <MudCardContent>
+            @if (error != null)
+            {
+                <MudText>Sleep data unavailable.</MudText>
+            }
+            else if (trend == null)
+            {
+                <MudProgressCircular Indeterminate="true" />
+            }
+            else if (!HasSleepData)
+            {
+                <MudText>No sleep data in this timeframe. Sleep comes from your Intervals.icu wellness sync: check that your watch or Google Fit uploads sleep there, then sync again.</MudText>
+            }
+            else
+            {
+                <div style="height: 280px"><canvas id="wellness-sleep-chart"></canvas></div>
+                <MudText Typo="Typo.caption">Reference: 6 hours</MudText>
+            }
+        </MudCardContent>
+    </MudCard>
+</MudItem>
 
 @code {
     [Parameter] public DateOnly From { get; set; }
