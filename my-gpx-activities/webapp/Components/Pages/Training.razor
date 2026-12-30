@@ -1,0 +1,50 @@
+@page "/training"
+@inject IDialogService DialogService
+
+<PageTitle>Training Hub</PageTitle>
+
+<MudText Typo="Typo.h3" GutterBottom="true">Training Hub</MudText>
+<MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-4">
+    <IntervalsSyncAction Synced="RefreshDashboard" />
+    <MudButton Variant="Variant.Outlined" OnClick="LogWeightAsync">Log Weight</MudButton>
+    <MudButton Variant="Variant.Outlined" OnClick="QuickLogAsync">Quick Log Activity</MudButton>
+    <MudButton Variant="Variant.Outlined" Href="/import">Import File</MudButton>
+</MudStack>
+
+<WeeklyRhythmCard @key="dashboardVersion" />
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3">
+    <MudText Typo="Typo.h4">Wellness Trends</MudText>
+    <MudSelect T="string" @bind-Value="period" Label="Timeframe" Style="max-width: 220px">
+        <MudSelectItem Value="@("30d")">30 days</MudSelectItem>
+        <MudSelectItem Value="@("90d")">90 days</MudSelectItem>
+        <MudSelectItem Value="@("Season")">Season (year to date)</MudSelectItem>
+    </MudSelect>
+</MudStack>
+<MudGrid>
+    <MudItem xs="12" md="6"><WeightTrendCard @key="dashboardVersion" From="@From" To="@Today" /></MudItem>
+    <MudItem xs="12" md="6"><WellnessMetricsCard @key="dashboardVersion" From="@From" To="@Today" /></MudItem>
+</MudGrid>
+
+@code {
+    private string period = "30d";
+    private int dashboardVersion;
+    private DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
+    private DateOnly From => period switch
+    {
+        "90d" => Today.AddDays(-89),
+        "Season" => new DateOnly(Today.Year, 1, 1),
+        _ => Today.AddDays(-29)
+    };
+
+    private void RefreshDashboard() => dashboardVersion++;
+    private async Task LogWeightAsync()
+    {
+        var dialog = await DialogService.ShowAsync<LogWeightDialog>("Log Weight");
+        if (await dialog.Result is { Canceled: false }) RefreshDashboard();
+    }
+    private async Task QuickLogAsync()
+    {
+        var dialog = await DialogService.ShowAsync<QuickLogActivityDialog>("Quick Log Activity");
+        if (await dialog.Result is { Canceled: false }) RefreshDashboard();
+    }
+}
