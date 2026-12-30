@@ -494,7 +494,6 @@ sample-data/
 .samples/**
 
 
-.squad/**
 
 **/appsettings.Development.json
 .github/skills/**
