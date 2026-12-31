@@ -1,0 +1,84 @@
+@using webapp.Services
+@inject ActivityApiClient ActivityApiClient
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudSelect T="string" @bind-Value="activityType" Label="Activity type" Required="true">
+                @foreach (var type in activityTypes)
+                {
+                    <MudSelectItem Value="@type.Name">@type.Name</MudSelectItem>
+                }
+            </MudSelect>
+            <MudDatePicker @bind-Date="date" Label="Date" Required="true" />
+            <MudTimePicker @bind-Time="time" Label="Start time (UTC)" Required="true" />
+            <MudNumericField T="int" @bind-Value="durationMinutes" Label="Duration (minutes)" Min="1" />
+            <MudSwitch T="bool" @bind-Value="isIndoor" Label="Indoor activity" />
+            <MudTextField T="string" @bind-Value="title" Label="Title (optional)" MaxLength="200" />
+            @if (!string.IsNullOrEmpty(error))
+            {
+                <MudAlert Severity="Severity.Error">@error</MudAlert>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="SaveAsync" Disabled="@saving">Log activity</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    private List<ActivityApiClient.ActivityTypeDto> activityTypes = [];
+    private string activityType = string.Empty;
+    private DateTime? date = DateTime.UtcNow.Date;
+    private TimeSpan? time = DateTime.UtcNow.TimeOfDay;
+    private int durationMinutes = 30;
+    private bool isIndoor;
+    private string? title;
+    private string? error;
+    private bool saving;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            activityTypes = await ActivityApiClient.GetActivityTypesAsync();
+        }
+        catch (HttpRequestException)
+        {
+            error = "Could not load activity types. Close the dialog and try again.";
+        }
+    }
+
+    private void Cancel() => MudDialog.Cancel();
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(activityType) || date == null || time == null ||
+            durationMinutes <= 0 || durationMinutes > int.MaxValue / 60)
+        {
+            error = "Choose an activity type, date and time, and a positive duration.";
+            return;
+        }
+
+        saving = true;
+        try
+        {
+            var start = DateTime.SpecifyKind(date.Value.Date.Add(time.Value), DateTimeKind.Utc);
+            var activity = await ActivityApiClient.CreateManualActivityAsync(
+                new(activityType, new DateTimeOffset(start), durationMinutes * 60, isIndoor, title));
+            Snackbar.Add("Activity logged.", Severity.Success);
+            MudDialog.Close(DialogResult.Ok(activity));
+        }
+        catch (HttpRequestException)
+        {
+            error = "Could not log the activity. Please try again.";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

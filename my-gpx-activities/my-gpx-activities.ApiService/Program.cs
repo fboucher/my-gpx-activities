@@ -21,6 +21,20 @@ builder.Services.AddScoped<IDatabaseConnectionFactory, DatabaseConnectionFactory
 builder.Services.AddScoped<IDatabaseInitializer, DatabaseInitializer>();
 builder.Services.AddScoped<IActivityRepository, ActivityRepository>();
 builder.Services.AddScoped<IActivityTypeRepository, ActivityTypeRepository>();
+builder.Services.AddScoped<IWellnessRepository, WellnessRepository>();
+builder.Services.AddScoped<IntervalsSyncStatusRepository>();
+builder.Services.AddScoped<WeeklyGoalRepository>();
+builder.Services.AddScoped<SettingsRepository>();
+builder.Services.Configure<IntervalsIcuOptions>(builder.Configuration.GetSection("IntervalsIcu"));
+builder.Services.AddHttpClient<IntervalsIcuClient>(client =>
+{
+    client.BaseAddress = new Uri("https://intervals.icu/api/v1/");
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+builder.Services.AddSingleton<IntervalsSyncService>();
+builder.Services.AddScoped<IntervalsActivitySync>();
+builder.Services.AddHostedService<IntervalsBackgroundSync>();
+builder.Services.AddScoped<IActivityMetricsService, ActivityMetricsService>();
 builder.Services.AddScoped<IGpxParserService, GpxParserService>();
 builder.Services.AddScoped<IFitParserService, FitParserService>();
 builder.Services.AddScoped<ISmartMergeService, SmartMergeService>();
@@ -49,44 +63,145 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
-async Task PostImportProcessing(Guid activityId, string activityType, List<double?[]> pointsData,
+Task PostImportProcessing(Guid activityId, string activityType, List<double?[]> pointsData,
     IWeatherService weatherService, IBestSegmentService bestSegmentService, IActivityRepository activityRepository,
-    ILogger logger)
-{
-    try
-    {
-        var firstPoint = pointsData.FirstOrDefault(p => p.Length > 1 && p[0].HasValue && p[1].HasValue);
-        if (firstPoint != null)
-        {
-            var ts = firstPoint.Length > 4 ? firstPoint[4] : null;
-            var timestamp = ts.HasValue
-                ? DateTimeOffset.FromUnixTimeMilliseconds((long)ts.Value).DateTime
-                : DateTime.UtcNow;
-            var weather = await weatherService.GetWeatherAsync(firstPoint[0]!.Value, firstPoint[1]!.Value, timestamp);
-            if (weather != null)
-            {
-                var weatherJson = JsonSerializer.Serialize(weather);
-                await activityRepository.UpdateWeatherDataAsync(activityId, weatherJson);
-            }
-        }
-
-        var segments = bestSegmentService.ComputeBestSegments(pointsData);
-        if (segments.Count > 0)
-        {
-            foreach (var segment in segments)
-                segment.ActivityId = activityId;
-            await activityRepository.SaveBestSegmentsAsync(segments);
-        }
-
-        await activityRepository.RecalculateRecordsAsync(activityType);
-    }
-    catch (Exception ex)
-    {
-        logger.LogWarning(ex, "Post-import processing (weather/segments/records) failed for activity {ActivityId}", activityId);
-    }
-}
+    ILogger logger) => ActivityPostProcessing.ProcessAsync(activityId, activityType, pointsData,
+        weatherService, bestSegmentService, activityRepository, logger);
 
 app.MapGet("/", () => "GPX Activities API is running. Use /api endpoints for activity management.");
+
+async Task<WeeklyGoal?> CreateWeeklyGoalModel(Guid id, WeeklyGoalRequest request, IActivityTypeRepository types)
+{
+    var name = request.Name?.Trim();
+    if (string.IsNullOrEmpty(name) || name.Length > 100 || request.TargetSessions <= 0 ||
+        request.ActivityTypes is not { Length: > 0 } ||
+        request.ActivityTypes.Any(string.IsNullOrWhiteSpace))
+        return null;
+    var available = (await types.GetAllActivityTypesAsync()).ToList();
+    var mappedTypes = new List<string>();
+    foreach (var requested in request.ActivityTypes)
+    {
+        var type = available.FirstOrDefault(t => string.Equals(t.Name, requested.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (type == null) return null;
+        if (!mappedTypes.Contains(type.Name, StringComparer.OrdinalIgnoreCase)) mappedTypes.Add(type.Name);
+    }
+    return new WeeklyGoal
+    {
+        Id = id, Name = name, TargetSessions = request.TargetSessions,
+        ActivityTypes = mappedTypes.ToArray(), SortOrder = request.SortOrder
+    };
+}
+
+app.MapGet("/api/weekly-goals", async (WeeklyGoalRepository repository) =>
+    Results.Ok(await repository.GetGoalsAsync()))
+    .WithName("GetWeeklyGoals");
+
+app.MapPost("/api/weekly-goals", async (WeeklyGoalRequest request, WeeklyGoalRepository repository, IActivityTypeRepository types) =>
+{
+    var goal = await CreateWeeklyGoalModel(Guid.NewGuid(), request, types);
+    if (goal == null) return Results.BadRequest("Provide a name, positive target and existing activity types.");
+    await repository.CreateAsync(goal);
+    return Results.Created($"/api/weekly-goals/{goal.Id}", goal);
+}).WithName("CreateWeeklyGoal");
+
+app.MapPut("/api/weekly-goals/{id:guid}", async (Guid id, WeeklyGoalRequest request, WeeklyGoalRepository repository, IActivityTypeRepository types) =>
+{
+    var goal = await CreateWeeklyGoalModel(id, request, types);
+    if (goal == null) return Results.BadRequest("Provide a name, positive target and existing activity types.");
+    return await repository.UpdateAsync(goal) ? Results.Ok(goal) : Results.NotFound();
+}).WithName("UpdateWeeklyGoal");
+
+app.MapDelete("/api/weekly-goals/{id:guid}", async (Guid id, WeeklyGoalRepository repository) =>
+    await repository.DeleteAsync(id) ? Results.NoContent() : Results.NotFound())
+    .WithName("DeleteWeeklyGoal");
+
+app.MapGet("/api/weekly-summary", async (string? weekOf, int? utcOffsetMinutes, WeeklyGoalRepository goals, IWellnessRepository wellness) =>
+{
+    var offset = utcOffsetMinutes ?? 0;
+    if (offset is < -840 or > 840)
+        return Results.BadRequest("utcOffsetMinutes must be between -840 and 840.");
+    var date = DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(offset));
+    if (weekOf != null && !DateOnly.TryParseExact(weekOf, "yyyy-MM-dd",
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out date))
+        return Results.BadRequest("weekOf must be a date in yyyy-MM-dd format.");
+    var start = WeeklyRhythm.GetWeekStart(date);
+    if (start.DayNumber > DateOnly.MaxValue.DayNumber - 7)
+        return Results.BadRequest("The requested week is outside the supported date range.");
+    var end = start.AddDays(6);
+    var summary = WeeklyRhythm.Summarize(start, await goals.GetGoalsAsync(),
+        await goals.GetActivityCountsAsync(start, end, offset), await wellness.GetRangeAsync(start, end));
+    return Results.Ok(summary);
+}).WithName("GetWeeklySummary");
+app.MapGet("/api/intervals/status", async (IntervalsSyncService sync) => Results.Ok(await sync.GetStatusAsync()))
+    .WithName("GetIntervalsSyncStatus");
+
+app.MapPost("/api/intervals/sync", async (IntervalsSyncRequest request, IntervalsSyncService sync, CancellationToken cancellationToken) =>
+{
+    if (!sync.Configured)
+        return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+            detail: "Configure IntervalsIcu:AthleteId and IntervalsIcu:ApiKey before syncing.");
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
+    var to = request.To ?? today;
+    var from = request.From ?? DateOnly.FromDayNumber(Math.Max(0, to.DayNumber - 29));
+    if (from > to || to > today)
+        return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: "Choose an ordered date range ending no later than today.");
+    try
+    {
+        return Results.Ok(await sync.SyncAsync(from, to, cancellationToken));
+    }
+    catch (HttpRequestException ex)
+    {
+        app.Logger.LogWarning("Intervals.icu request failed with status {StatusCode}", ex.StatusCode);
+        return Results.Problem(statusCode: StatusCodes.Status502BadGateway, detail: "Intervals.icu could not be reached or rejected the configured credentials.");
+    }
+    catch (Exception ex) when (ex is JsonException or InvalidDataException)
+    {
+        app.Logger.LogWarning(ex, "Intervals.icu returned an invalid wellness response");
+        return Results.Problem(statusCode: StatusCodes.Status502BadGateway, detail: "Intervals.icu returned invalid wellness data.");
+    }
+})
+.WithName("SyncIntervalsWellness");
+
+app.MapPut("/api/wellness/{date}/weight", async (string date, ManualWeightRequest request, IWellnessRepository repository) =>
+{
+    if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var day) || day > DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1) ||
+        !double.IsFinite(request.WeightKg) || request.WeightKg <= 0 || request.WeightKg > 500)
+        return Results.Problem(statusCode: StatusCodes.Status400BadRequest,
+            detail: "Provide a valid date no later than today and a weight greater than 0 and at most 500 kg.");
+
+    await repository.UpsertManualWeightAsync(day, request.WeightKg);
+    return Results.NoContent();
+})
+.WithName("LogWeight");
+
+app.MapGet("/api/wellness", async (string? from, string? to, IWellnessRepository repository) =>
+{
+    if (!DateOnly.TryParseExact(from, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var start) ||
+        !DateOnly.TryParseExact(to, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var end) || start > end)
+        return Results.Problem(statusCode: StatusCodes.Status400BadRequest,
+            detail: "Provide a valid from and to date in yyyy-MM-dd format, with from no later than to.");
+
+    var lookback = DateOnly.FromDayNumber(Math.Max(0, start.DayNumber - 6));
+    var records = await repository.GetRangeAsync(lookback, end);
+    return Results.Ok(WeightTrend.Calculate(records, start, end));
+})
+.WithName("GetWellnessTrend");
+
+app.MapGet("/api/settings/target-weight", async (SettingsRepository settings) =>
+    Results.Ok(new TargetWeightResponse(await settings.GetDoubleAsync(SettingsRepository.TargetWeightKey))))
+    .WithName("GetTargetWeight");
+
+app.MapPut("/api/settings/target-weight", async (TargetWeightResponse request, SettingsRepository settings) =>
+{
+    if (request.TargetWeightKg is { } kg && (!double.IsFinite(kg) || kg < 20 || kg > 500))
+        return Results.Problem(statusCode: StatusCodes.Status400BadRequest,
+            detail: "Target weight must be between 20 and 500 kg.");
+    await settings.SetDoubleAsync(SettingsRepository.TargetWeightKey, request.TargetWeightKg);
+    return Results.NoContent();
+}).WithName("SetTargetWeight");
 
 app.MapGet("/api/activity-types", async (IActivityTypeRepository repository) =>
 {
@@ -95,8 +210,63 @@ app.MapGet("/api/activity-types", async (IActivityTypeRepository repository) =>
 })
 .WithName("GetActivityTypes");
 
+app.MapPost("/api/activities/manual", async (ManualActivityRequest request, IActivityRepository repository,
+    IActivityTypeRepository typeRepository) =>
+{
+    var typeName = request.ActivityType?.Trim();
+    var title = request.Title?.Trim();
+    if (string.IsNullOrEmpty(typeName) || typeName.Length > 50 ||
+        request.StartDateTime is null || request.StartDateTime == DateTimeOffset.MinValue ||
+        request.DurationSeconds <= 0 || title?.Length > 200 ||
+        request.StartDateTime.Value.UtcDateTime > DateTime.MaxValue.AddSeconds(-request.DurationSeconds))
+    {
+        return Results.BadRequest("A valid activity type, start date, and positive duration are required.");
+    }
+
+    var existingType = await typeRepository.GetActivityTypeByNameAsync(typeName);
+    if (existingType == null)
+    {
+        await typeRepository.CreateActivityTypeAsync(new ActivityType
+        {
+            Name = typeName,
+            Icon = "directions_run",
+            Color = "#888888"
+        });
+    }
+
+    var start = request.StartDateTime.Value.UtcDateTime;
+    var activity = new Activity
+    {
+        Title = string.IsNullOrWhiteSpace(title) ? $"{typeName} {start:yyyy-MM-dd}" : title,
+        ActivityType = existingType?.Name ?? typeName,
+        StartDateTime = start,
+        EndDateTime = start.AddSeconds(request.DurationSeconds),
+        Source = "Manual",
+        IsIndoor = request.IsIndoor
+    };
+    await repository.CreateActivityAsync(activity);
+    try
+    {
+        await repository.RecalculateRecordsAsync(activity.ActivityType);
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning(ex, "Record calculation failed for manual activity {ActivityId}", activity.Id);
+    }
+    return Results.Created($"/api/activities/{activity.Id}", new
+    {
+        activity.Id, activity.Title, activity.StartDateTime, activity.EndDateTime,
+        activity.ActivityType, activity.Source, activity.IsIndoor,
+        activity.DistanceMeters, activity.ElevationGainMeters, activity.ElevationLossMeters,
+        activity.AverageSpeedMs, activity.MaxSpeedMs, TrackPoints = activity.TrackPointCount,
+        activity.CreatedAt, TrackCoordinates = (double[][]?)null, TrackData = (double?[][]?)null
+    });
+})
+.WithName("CreateManualActivity")
+.WithDescription("Create an activity without GPS data");
+
 app.MapPost("/api/activities/import", async (HttpRequest request, IGpxParserService gpxParser, IFitParserService fitParser,
-    IActivityRepository activityRepository, IWeatherService weatherService, IBestSegmentService bestSegmentService) =>
+    IActivityMetricsService metricsService, IActivityRepository activityRepository, IWeatherService weatherService, IBestSegmentService bestSegmentService) =>
 {
     try
     {
@@ -187,18 +357,32 @@ app.MapPost("/api/activities/import", async (HttpRequest request, IGpxParserServ
             var last = fitPoints.Last();
             var title = Path.GetFileNameWithoutExtension(file.FileName);
 
+            var validPoints = fitPoints
+                .Where(p => p.Latitude.HasValue && p.Longitude.HasValue)
+                .ToList();
+
+            var metrics = validPoints.Count >= 2
+                ? metricsService.CalculateMetrics(
+                    validPoints.Select(p => p.Latitude!.Value).ToList(),
+                    validPoints.Select(p => p.Longitude!.Value).ToList(),
+                    validPoints.Select(p => p.Elevation).ToList(),
+                    validPoints.Select(p => p.Timestamp).ToList())
+                : new ActivityMetricsResult();
+
+            var activityType = fitPoints.FirstOrDefault(p => p.Sport != null)?.Sport ?? "Unknown";
+
             activity = new Activity
             {
                 Id = Guid.NewGuid(),
                 Title = title,
                 StartDateTime = first.Timestamp,
                 EndDateTime = last.Timestamp,
-                ActivityType = "Unknown",
-                DistanceMeters = 0,
-                ElevationGainMeters = 0,
-                ElevationLossMeters = 0,
-                AverageSpeedMs = 0,
-                MaxSpeedMs = 0,
+                ActivityType = activityType,
+                DistanceMeters = metrics.DistanceMeters,
+                ElevationGainMeters = metrics.ElevationGainMeters,
+                ElevationLossMeters = metrics.ElevationLossMeters,
+                AverageSpeedMs = metrics.AverageSpeedMs,
+                MaxSpeedMs = metrics.MaxSpeedMs,
                 TrackPointCount = fitPoints.Count,
                 TrackCoordinatesJson = JsonSerializer.Serialize(trackCoordinates),
                 TrackDataJson = JsonSerializer.Serialize(trackData),
@@ -236,7 +420,7 @@ app.MapPost("/api/activities/import", async (HttpRequest request, IGpxParserServ
 .WithName("ImportGpxActivity");
 
 app.MapPost("/api/activities/import/batch", async (HttpRequest request, IGpxParserService gpxParser, IFitParserService fitParser,
-    IActivityRepository activityRepository, IWeatherService weatherService, IBestSegmentService bestSegmentService) =>
+    IActivityMetricsService metricsService, IActivityRepository activityRepository, IWeatherService weatherService, IBestSegmentService bestSegmentService) =>
 {
     try
     {
@@ -338,18 +522,32 @@ app.MapPost("/api/activities/import/batch", async (HttpRequest request, IGpxPars
                     var last = fitPoints.Last();
                     var title = Path.GetFileNameWithoutExtension(file.FileName);
 
+                    var validPoints = fitPoints
+                        .Where(p => p.Latitude.HasValue && p.Longitude.HasValue)
+                        .ToList();
+
+                    var metrics = validPoints.Count >= 2
+                        ? metricsService.CalculateMetrics(
+                            validPoints.Select(p => p.Latitude!.Value).ToList(),
+                            validPoints.Select(p => p.Longitude!.Value).ToList(),
+                            validPoints.Select(p => p.Elevation).ToList(),
+                            validPoints.Select(p => p.Timestamp).ToList())
+                        : new ActivityMetricsResult();
+
+                    var activityType = fitPoints.FirstOrDefault(p => p.Sport != null)?.Sport ?? "Unknown";
+
                     activity = new Activity
                     {
                         Id = Guid.NewGuid(),
                         Title = title,
                         StartDateTime = first.Timestamp,
                         EndDateTime = last.Timestamp,
-                        ActivityType = "Unknown",
-                        DistanceMeters = 0,
-                        ElevationGainMeters = 0,
-                        ElevationLossMeters = 0,
-                        AverageSpeedMs = 0,
-                        MaxSpeedMs = 0,
+                        ActivityType = activityType,
+                        DistanceMeters = metrics.DistanceMeters,
+                        ElevationGainMeters = metrics.ElevationGainMeters,
+                        ElevationLossMeters = metrics.ElevationLossMeters,
+                        AverageSpeedMs = metrics.AverageSpeedMs,
+                        MaxSpeedMs = metrics.MaxSpeedMs,
                         TrackPointCount = fitPoints.Count,
                         TrackCoordinatesJson = JsonSerializer.Serialize(trackCoordinates),
                         TrackDataJson = JsonSerializer.Serialize(trackData),
@@ -602,6 +800,9 @@ app.MapGet("/api/activities", async (IActivityRepository repository) =>
         a.StartDateTime,
         a.EndDateTime,
         a.ActivityType,
+        a.Source,
+        a.IsIndoor,
+        a.ExternalId,
         a.DistanceMeters,
         a.ElevationGainMeters,
         a.ElevationLossMeters,
@@ -625,7 +826,7 @@ app.MapGet("/api/activities/{id}", async (Guid id, IActivityRepository repositor
     }
 
     // Lazy backfill weather data for activities imported before this feature
-    if (string.IsNullOrEmpty(activity.WeatherDataJson) && activity.TrackDataJson != null)
+    if (!activity.IsIndoor && string.IsNullOrEmpty(activity.WeatherDataJson) && activity.TrackDataJson != null)
     {
         try
         {
@@ -679,6 +880,9 @@ app.MapGet("/api/activities/{id}", async (Guid id, IActivityRepository repositor
         activity.StartDateTime,
         activity.EndDateTime,
         activity.ActivityType,
+        activity.Source,
+        activity.IsIndoor,
+        activity.ExternalId,
         activity.DistanceMeters,
         activity.ElevationGainMeters,
         activity.ElevationLossMeters,
@@ -697,7 +901,7 @@ app.MapGet("/api/activities/{id}", async (Guid id, IActivityRepository repositor
 
 app.MapPatch("/api/activities/{id}", async (Guid id, UpdateActivityRequest request, IActivityRepository repository) =>
 {
-    var updated = await repository.UpdateActivityPartialAsync(id, request.Title, request.ActivityType);
+    var updated = await repository.UpdateActivityPartialAsync(id, request.Title, request.ActivityType, request.IsIndoor);
     if (updated == null) return Results.NotFound();
 
     List<double[]>? trackCoordinates = null;
@@ -715,6 +919,9 @@ app.MapPatch("/api/activities/{id}", async (Guid id, UpdateActivityRequest reque
         updated.StartDateTime,
         updated.EndDateTime,
         updated.ActivityType,
+        updated.Source,
+        updated.IsIndoor,
+        updated.ExternalId,
         updated.DistanceMeters,
         updated.ElevationGainMeters,
         updated.ElevationLossMeters,
@@ -758,13 +965,14 @@ app.MapGet("/api/activities/heatmap", async (
     IActivityRepository repository,
     DateOnly? dateFrom,
     DateOnly? dateTo,
-    string? sportTypes) =>
+    string? sportTypes,
+    bool? includeIndoor) =>
 {
     string[]? sportTypesArray = string.IsNullOrWhiteSpace(sportTypes)
         ? null
         : sportTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    var activities = await repository.GetActivitiesForHeatMapAsync(dateFrom, dateTo, sportTypesArray);
+    var activities = await repository.GetActivitiesForHeatMapAsync(dateFrom, dateTo, sportTypesArray, includeIndoor ?? false);
     return Results.Ok(activities);
 })
 .WithName("GetHeatMapActivities")
@@ -832,7 +1040,7 @@ app.MapGet("/api/activities/{id}/weather", async (Guid id, IActivityRepository r
     }
 
     // Lazy fetch if missing
-    if (activity.TrackDataJson != null)
+    if (!activity.IsIndoor && activity.TrackDataJson != null)
     {
         var trackData = JsonSerializer.Deserialize<List<double?[]>>(activity.TrackDataJson);
         var firstPoint = trackData?.FirstOrDefault(p => p is { Length: > 1 } && p[0].HasValue && p[1].HasValue);
@@ -877,4 +1085,5 @@ app.MapDefaultEndpoints();
 
 await app.RunAsync();
 
-public record UpdateActivityRequest(string? Title, string? ActivityType);
+public record IntervalsSyncRequest(DateOnly? From, DateOnly? To);
+public record UpdateActivityRequest(string? Title, string? ActivityType, bool? IsIndoor);

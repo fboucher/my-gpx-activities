@@ -5,6 +5,9 @@
 
 <MudText Typo="Typo.h3" GutterBottom="true">My Activities</MudText>
 
+<MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
+           OnClick="OpenQuickLogAsync" Class="mb-4">Quick Log Activity</MudButton>
+
 @if (activities == null)
 {
     <MudStack AlignItems="AlignItems.Center" Justify="Justify.Center" Class="py-8">
@@ -105,13 +108,21 @@ else
 
             <TemplateColumn Title="Actions">
                 <CellTemplate>
-                    <MudButton Variant="Variant.Text"
-                              Color="Color.Primary"
-                              Size="Size.Small"
-                              Href="@($"/activities/{context.Item.Id}")">
-                        <MudIcon Icon="@Icons.Material.Filled.Visibility" Size="Size.Small" />
-                        View
-                    </MudButton>
+                    <MudStack Row="true" Spacing="1">
+                        <MudButton Variant="Variant.Text"
+                                  Color="Color.Primary"
+                                  Size="Size.Small"
+                                  Href="@($"/activities/{context.Item.Id}")">
+                            <MudIcon Icon="@Icons.Material.Filled.Visibility" Size="Size.Small" />
+                            View
+                        </MudButton>
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                       Color="Color.Error"
+                                       Size="Size.Small"
+                                       title="Delete activity"
+                                       aria-label="Delete activity"
+                                       OnClick="@(() => DeleteActivityAsync(context.Item))" />
+                    </MudStack>
                 </CellTemplate>
             </TemplateColumn>
 
@@ -178,6 +189,8 @@ else
 @inject webapp.Services.ActivityStore ActivityStore
 @inject webapp.Services.ActivityApiClient ActivityApiClient
 @inject NavigationManager NavigationManager
+@inject MudBlazor.IDialogService DialogService
+@inject MudBlazor.ISnackbar Snackbar
 
 @code {
     private List<webapp.Services.ActivitySummary>? activities;
@@ -185,12 +198,42 @@ else
     private string selectedActivityType = string.Empty;
     private readonly HashSet<Guid> selectedIds = new();
 
+    private async Task OpenQuickLogAsync()
+    {
+        var dialog = await DialogService.ShowAsync<QuickLogActivityDialog>("Quick Log Activity");
+        var result = await dialog.Result;
+        if (result is { Canceled: false })
+            await LoadActivitiesAsync();
+    }
+
     private void ToggleSelection(Guid id, bool selected)
     {
         if (selected)
             selectedIds.Add(id);
         else
             selectedIds.Remove(id);
+    }
+
+    private async Task DeleteActivityAsync(webapp.Services.ActivitySummary activity)
+    {
+        var confirmed = await DialogService.ShowMessageBox(
+            "Delete Activity",
+            $"Are you sure you want to delete \"{activity.Title}\"? This cannot be undone.",
+            yesText: "Delete", cancelText: "Cancel");
+
+        if (confirmed != true) return;
+
+        var deleted = await ActivityApiClient.DeleteActivityAsync(activity.Id);
+        if (!deleted)
+        {
+            Snackbar.Add("Failed to delete the activity. Please try again.", Severity.Error);
+            return;
+        }
+
+        ActivityStore.Remove(activity.Id);
+        selectedIds.Remove(activity.Id);
+        activities?.RemoveAll(a => a.Id == activity.Id);
+        Snackbar.Add("Activity deleted.", Severity.Success);
     }
 
     private void NavigateToMerge()

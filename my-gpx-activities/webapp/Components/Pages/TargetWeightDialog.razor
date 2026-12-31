@@ -1,0 +1,52 @@
+@using webapp.Services
+@inject WellnessApiClient WellnessApiClient
+
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudNumericField T="double?" @bind-Value="target" Label="Target weight (kg)" Min="20" Max="500" HelperText="Leave empty to remove the target line." />
+            @if (error != null)
+            {
+                <MudAlert Severity="Severity.Error">@error</MudAlert>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton OnClick="SaveAsync" Color="Color.Primary" Variant="Variant.Filled" Disabled="@saving">Save</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter] public double? Current { get; set; }
+    private double? target;
+    private string? error;
+    private bool saving;
+
+    protected override void OnInitialized() => target = Current;
+    private void Cancel() => MudDialog.Cancel();
+
+    private async Task SaveAsync()
+    {
+        if (target is { } kg && (!double.IsFinite(kg) || kg < 20 || kg > 500))
+        {
+            error = "Choose a target between 20 and 500 kg.";
+            return;
+        }
+        saving = true;
+        try
+        {
+            await WellnessApiClient.SetTargetWeightAsync(target);
+            MudDialog.Close(DialogResult.Ok(true));
+        }
+        catch (HttpRequestException)
+        {
+            error = "Could not save your target. Please try again.";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

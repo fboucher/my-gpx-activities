@@ -8,6 +8,7 @@
 
 
   <ItemGroup>
+    <PackageReference Include="OpenTelemetry.Api" Version="1.15.3" />
     <ProjectReference Include="..\my-gpx-activities.ServiceDefaults\my-gpx-activities.ServiceDefaults.csproj" />
     <PackageReference Include="MudBlazor" Version="8.*" />
   </ItemGroup>

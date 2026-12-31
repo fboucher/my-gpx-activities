@@ -78,6 +78,8 @@
     </MudItem>
 </MudGrid>
 
+<MudCheckBox T="bool" @bind-Value="_includeIndoor" Label="Include indoor and virtual tracks" />
+
 @if (!string.IsNullOrEmpty(_errorMessage))
 {
     <MudAlert Severity="Severity.Error" Class="mb-4">@_errorMessage</MudAlert>
@@ -105,6 +107,7 @@
     private bool _loading = false;
     private string? _errorMessage;
     private bool _mapInitialized = false;
+    private bool _includeIndoor;
 
     protected override async Task OnInitializedAsync()
     {
@@ -154,7 +157,7 @@
             var to = _dateTo.HasValue ? DateOnly.FromDateTime(_dateTo.Value) : (DateOnly?)null;
             var sports = _selectedSports.Count > 0 ? _selectedSports : null;
 
-            _activities = await HeatMapClient.GetHeatMapActivitiesAsync(from, to, sports);
+            _activities = await HeatMapClient.GetHeatMapActivitiesAsync(from, to, sports, _includeIndoor);
 
             var payload = _activities.Select(a => new
             {

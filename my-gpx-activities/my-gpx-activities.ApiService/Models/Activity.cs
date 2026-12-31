@@ -20,6 +20,12 @@ public class Activity
     [StringLength(50)]
     public string ActivityType { get; set; } = string.Empty;
 
+    public string Source { get; set; } = "Upload";
+
+    public bool IsIndoor { get; set; }
+
+    public string? ExternalId { get; set; }
+
     public double DistanceMeters { get; set; }
 
     public double ElevationGainMeters { get; set; }

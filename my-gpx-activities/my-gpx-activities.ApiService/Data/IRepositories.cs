@@ -7,11 +7,12 @@ public interface IActivityRepository
     Task<IEnumerable<Activity>> GetAllActivitiesAsync();
     Task<Activity?> GetActivityByIdAsync(Guid id);
     Task<Guid> CreateActivityAsync(Activity activity);
+    Task<bool> IsDuplicateAsync(string externalId, DateTime start, int durationSeconds);
     Task<bool> UpdateActivityAsync(Activity activity);
-    Task<Activity?> UpdateActivityPartialAsync(Guid id, string? title, string? activityType);
+    Task<Activity?> UpdateActivityPartialAsync(Guid id, string? title, string? activityType, bool? isIndoor = null);
     Task<bool> DeleteActivityAsync(Guid id);
     Task<IEnumerable<SportStatistics>> GetStatisticsBySportAsync();
-    Task<IEnumerable<HeatMapActivity>> GetActivitiesForHeatMapAsync(DateOnly? from, DateOnly? to, string[]? sportTypes);
+    Task<IEnumerable<HeatMapActivity>> GetActivitiesForHeatMapAsync(DateOnly? from, DateOnly? to, string[]? sportTypes, bool includeIndoor = false);
     Task<GlobalStatistics> GetGlobalStatisticsAsync();
 
     // Weather

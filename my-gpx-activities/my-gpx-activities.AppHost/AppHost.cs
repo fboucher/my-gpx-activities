@@ -1,17 +1,18 @@
 var builder = DistributedApplication.CreateBuilder(args);
 
 var postgres = builder.AddPostgres("postgres")
+    .WithImageTag("17.6")
     .WithDataVolume("gpxactivities-data")
     .WithPgAdmin()
     .AddDatabase("gpxactivities");
 
-var apiService = builder.AddProject<Projects.my_gpx_activities_ApiService>("apiservice")
+var apiService = builder.AddDotnetProject("apiservice", "../my-gpx-activities.ApiService/my-gpx-activities.ApiService.csproj")
     .WithHttpHealthCheck("/health")
     .WithExternalHttpEndpoints()
     .WithReference(postgres)
     .WaitFor(postgres);
 
-builder.AddProject<Projects.webapp>("webfrontend")
+builder.AddDotnetProject("webfrontend", "../webapp/webapp.csproj")
     .WithExternalHttpEndpoints()
     .WithHttpHealthCheck("/health")
     .WithReference(apiService)

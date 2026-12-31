@@ -5,7 +5,7 @@
 [![Docker Beta](https://github.com/fboucher/my-gpx-activities/actions/workflows/docker-beta.yml/badge.svg)](https://github.com/fboucher/my-gpx-activities/actions/workflows/docker-beta.yml)
 [![Docker Hub](https://img.shields.io/docker/pulls/fboucher/my-gpx-activities-api?label=Docker%20Hub)](https://hub.docker.com/r/fboucher/my-gpx-activities-api)
 
-![.NET](https://img.shields.io/badge/10.0-512BD4?logo=dotnet&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white) ![MudBlazor](https://img.shields.io/badge/MudBlazor-UI-594AE2) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![.NET](https://img.shields.io/badge/10.0-512BD4?logo=dotnet&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white) ![MudBlazor](https://img.shields.io/badge/MudBlazor-UI-594AE2) ![Aspire](https://img.shields.io/badge/Aspire-17.0.0-512BD4?logo=dotnet&logoColor=white) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A .NET 10 Aspire application for managing personal GPX files. Upload, view, and analyze GPS activity data with interactive maps.
 
@@ -15,9 +15,11 @@ A .NET 10 Aspire application for managing personal GPX files. Upload, view, and 
 ## Features
 
 - Upload GPX files for GPS activities
+- Quick-log activities without GPS from My Activities (start time is entered in UTC)
 - View activity details and analytics  
 - Interactive maps showing routes
 - Heart rate and cadence data support with FIT file merging
+- Training Hub (`/training`): weekly rhythm goals with a Mon–Sun strip, weight trend with an optional target line, resting HR/HRV and sleep trends, and Intervals.icu sync
 - Database persistence with PostgreSQL
 
 ## Screenshots
@@ -39,6 +41,25 @@ A .NET 10 Aspire application for managing personal GPX files. Upload, view, and 
 | ![Merge](screenshots/merge.png) |
 
 ## Prerequisites
+
+Intervals.icu sync is optional. The API reads settings from
+`my-gpx-activities.ApiService/appsettings.json`; its `IntervalsIcu` section has
+blank `AthleteId` and `ApiKey` placeholders and a six-hour `SyncIntervalHours`
+default. Do not put a real API key in `appsettings.json` or commit it.
+
+For local development, store credentials as .NET user secrets from the repository root:
+
+```powershell
+dotnet user-secrets init --project my-gpx-activities\my-gpx-activities.ApiService
+dotnet user-secrets set "IntervalsIcu:AthleteId" "<your-athlete-id>" --project my-gpx-activities\my-gpx-activities.ApiService
+dotnet user-secrets set "IntervalsIcu:ApiKey" "<your-api-key>" --project my-gpx-activities\my-gpx-activities.ApiService
+```
+
+Alternatively, set `IntervalsIcu__AthleteId`, `IntervalsIcu__ApiKey`, and
+optionally `IntervalsIcu__SyncIntervalHours` as environment variables (Docker
+uses the same double-underscore names). With credentials configured, background
+sync runs immediately and then at the configured interval. It initially syncs
+30 days and then rechecks the previous seven days for late-arriving data.
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (required for the PostgreSQL database)
