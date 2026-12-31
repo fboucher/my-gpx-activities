@@ -381,6 +381,7 @@ else
             [nameof(EditActivityDialog.ActivityId)] = activity.Id,
             [nameof(EditActivityDialog.CurrentTitle)] = activity.Title,
             [nameof(EditActivityDialog.CurrentActivityType)] = activity.ActivityType,
+            [nameof(EditActivityDialog.CurrentIsIndoor)] = activity.IsIndoor,
             [nameof(EditActivityDialog.ActivityTypes)] = activityTypes
         };
 
@@ -389,12 +390,15 @@ else
 
         if (result is { Canceled: false, Data: EditActivityResult editResult })
         {
-            var updated = await ActivityApiClient.UpdateActivityAsync(activity.Id, editResult.Title, editResult.ActivityType);
+            var updated = await ActivityApiClient.UpdateActivityAsync(activity.Id, editResult.Title, editResult.ActivityType, editResult.IsIndoor);
             if (updated != null)
             {
                 ActivityStore.Update(activity.Id, editResult.Title, editResult.ActivityType);
+                var cached = ActivityStore.GetById(activity.Id);
+                if (cached != null) cached.IsIndoor = updated.IsIndoor;
                 activity.Title = updated.Title;
                 activity.ActivityType = updated.ActivityType;
+                activity.IsIndoor = updated.IsIndoor;
                 StateHasChanged();
             }
         }
@@ -491,6 +495,7 @@ else
             StartDateTime = storedActivity.StartDateTime,
             EndDateTime = storedActivity.EndDateTime,
             ActivityType = storedActivity.ActivityType,
+            IsIndoor = storedActivity.IsIndoor,
             DistanceMeters = storedActivity.DistanceMeters,
             ElevationGainMeters = storedActivity.ElevationGainMeters,
             ElevationLossMeters = storedActivity.ElevationLossMeters,
@@ -636,6 +641,7 @@ else
         public DateTime StartDateTime { get; set; }
         public DateTime EndDateTime { get; set; }
         public string ActivityType { get; set; } = string.Empty;
+        public bool IsIndoor { get; set; }
         public double DistanceMeters { get; set; }
         public double ElevationGainMeters { get; set; }
         public double ElevationLossMeters { get; set; }

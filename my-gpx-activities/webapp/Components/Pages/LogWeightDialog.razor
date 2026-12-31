@@ -1,0 +1,65 @@
+@using webapp.Services
+@inject WellnessApiClient WellnessApiClient
+@inject IJSRuntime JS
+
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudDatePicker @bind-Date="date" Label="Date" MaxDate="@LocalToday" Required="true" />
+            <MudNumericField T="double" @bind-Value="weight" Label="Weight (kg)" Min="0" Max="500" />
+            @if (error != null)
+            {
+                <MudAlert Severity="Severity.Error">@error</MudAlert>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton OnClick="SaveAsync" Color="Color.Primary" Variant="Variant.Filled" Disabled="@saving">Save</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    private int utcOffsetMinutes;
+    private DateTime LocalToday => DateTime.UtcNow.AddMinutes(utcOffsetMinutes).Date;
+    private DateTime? date = DateTime.UtcNow.Date;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { utcOffsetMinutes = await JS.InvokeAsync<int>("getUtcOffsetMinutes"); }
+        catch (JSException) { return; }
+        catch (InvalidOperationException) { return; }
+        date = LocalToday;
+        StateHasChanged();
+    }
+    private double weight;
+    private string? error;
+    private bool saving;
+
+    private void Cancel() => MudDialog.Cancel();
+
+    private async Task SaveAsync()
+    {
+        if (date == null || date.Value.Date > LocalToday || !double.IsFinite(weight) || weight <= 0 || weight > 500)
+        {
+            error = "Choose today or a past date and a weight greater than 0 and at most 500 kg.";
+            return;
+        }
+        saving = true;
+        try
+        {
+            await WellnessApiClient.LogWeightAsync(DateOnly.FromDateTime(date.Value), weight);
+            MudDialog.Close(DialogResult.Ok(true));
+        }
+        catch (HttpRequestException)
+        {
+            error = "Could not save your weight. Please try again.";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

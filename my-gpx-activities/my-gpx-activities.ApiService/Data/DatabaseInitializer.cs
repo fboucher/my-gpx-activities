@@ -68,12 +68,75 @@ public class DatabaseInitializer : IDatabaseInitializer
                 await connection.ExecuteAsync("""
                     ALTER TABLE activities ADD COLUMN IF NOT EXISTS track_data_json JSONB;
                     ALTER TABLE activities ADD COLUMN IF NOT EXISTS weather_data JSONB;
+                    ALTER TABLE activities ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'Upload';
+                    ALTER TABLE activities ADD COLUMN IF NOT EXISTS is_indoor BOOLEAN NOT NULL DEFAULT FALSE;
+                    ALTER TABLE activities ADD COLUMN IF NOT EXISTS external_id TEXT;
                     """);
 
                 // Create index on activities for faster queries
                 await connection.ExecuteAsync("""
                     CREATE INDEX IF NOT EXISTS idx_activities_start_date ON activities(start_date_time DESC);
                     CREATE INDEX IF NOT EXISTS idx_activities_activity_type ON activities(activity_type);
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_activities_external_id ON activities(external_id) WHERE external_id IS NOT NULL;
+                    """);
+
+                await connection.ExecuteAsync("""
+                    CREATE TABLE IF NOT EXISTS daily_wellness (
+                        date DATE PRIMARY KEY,
+                        weight_kg DOUBLE PRECISION,
+                        weight_source VARCHAR(20),
+                        sleep_seconds INTEGER,
+                        sleep_score DOUBLE PRECISION,
+                        resting_hr DOUBLE PRECISION,
+                        hrv DOUBLE PRECISION,
+                        steps INTEGER,
+                        updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+                    );
+                    """);
+
+                await connection.ExecuteAsync("""
+                    CREATE TABLE IF NOT EXISTS app_settings (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL
+                    );
+                    """);
+
+                await connection.ExecuteAsync("""
+                    CREATE TABLE IF NOT EXISTS intervals_sync_status (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        last_success_at TIMESTAMP WITH TIME ZONE,
+                        last_attempt_at TIMESTAMP WITH TIME ZONE,
+                        last_attempt_status TEXT NOT NULL DEFAULT 'Never',
+                        last_error TEXT,
+                        last_wellness_count INTEGER NOT NULL DEFAULT 0,
+                        last_activities_imported INTEGER NOT NULL DEFAULT 0,
+                        last_activities_skipped INTEGER NOT NULL DEFAULT 0
+                    );
+                    INSERT INTO intervals_sync_status(id) VALUES (1) ON CONFLICT DO NOTHING;
+                    """);
+
+                await connection.ExecuteAsync("""
+                    CREATE TABLE IF NOT EXISTS weekly_goals (
+                        id UUID PRIMARY KEY,
+                        name VARCHAR(100) NOT NULL,
+                        target_sessions INTEGER NOT NULL CHECK (target_sessions > 0),
+                        activity_types TEXT[] NOT NULL,
+                        sort_order INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS app_seed_markers (
+                        name TEXT PRIMARY KEY
+                    );
+                    WITH seed AS (
+                        INSERT INTO app_seed_markers (name) VALUES ('weekly-goals-v1')
+                        ON CONFLICT DO NOTHING RETURNING name
+                    )
+                    INSERT INTO weekly_goals (id, name, target_sessions, activity_types, sort_order)
+                    SELECT gen_random_uuid(), defaults.name, defaults.target, defaults.types, defaults.sort_order
+                    FROM seed CROSS JOIN (VALUES
+                        ('Strength', 3, ARRAY['Strength']::TEXT[], 0),
+                        ('Cycling', 3, ARRAY['Cycle', 'Indoor Cycling']::TEXT[], 1),
+                        ('Walks / Cardio', 4, ARRAY['Walk']::TEXT[], 2)
+                    ) AS defaults(name, target, types, sort_order);
                     """);
 
                 // Create import_errors table
@@ -119,13 +182,7 @@ public class DatabaseInitializer : IDatabaseInitializer
                     CREATE INDEX IF NOT EXISTS idx_best_segments_activity_id ON activity_best_segments(activity_id);
                     """);
 
-                // Seed default activity types if none exist
-                var activityTypeCount = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM activity_types");
-                if (activityTypeCount == 0)
-                {
-                    _logger.LogInformation("Seeding default activity types...");
-                    await SeedDefaultActivityTypesAsync(connection);
-                }
+                await SeedDefaultActivityTypesAsync(connection);
 
                 _logger.LogInformation("Database schema initialized successfully");
                 return; // Success - exit the retry loop
@@ -154,7 +211,9 @@ public class DatabaseInitializer : IDatabaseInitializer
             new { Name = "Walk", Icon = "directions_walk", Color = "#FF9800", IsDefault = true },
             new { Name = "Cycle", Icon = "directions_bike", Color = "#9C27B0", IsDefault = true },
             new { Name = "Hike", Icon = "hiking", Color = "#795548", IsDefault = true },
-            new { Name = "Swim", Icon = "pool", Color = "#00BCD4", IsDefault = true }
+            new { Name = "Swim", Icon = "pool", Color = "#00BCD4", IsDefault = true },
+            new { Name = "Strength", Icon = "fitness_center", Color = "#E91E63", IsDefault = true },
+            new { Name = "Indoor Cycling", Icon = "directions_bike", Color = "#673AB7", IsDefault = true }
         };
 
         foreach (var activityType in defaultTypes)

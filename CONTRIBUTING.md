@@ -9,14 +9,11 @@ Thanks for your interest in contributing! We welcome bug reports, feature reques
 3. **Create a feature branch** from `dev`:
    ```bash
    git checkout -b feature/your-feature-name
-   # or for squad work:
-   git checkout -b squad/your-work-name
    ```
 
 ## Branch Naming
 
 - **Feature work:** `feature/description` (e.g., `feature/add-cadence-chart`)
-- **Squad/team work:** `squad/description` (e.g., `squad/readme-oss`)
 - **Bug fixes:** `fix/description` (e.g., `fix/elevation-parsing`)
 
 ## Making Changes

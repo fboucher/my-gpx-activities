@@ -5,6 +5,9 @@
 
 <MudText Typo="Typo.h3" GutterBottom="true">My Activities</MudText>
 
+<MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
+           OnClick="OpenQuickLogAsync" Class="mb-4">Quick Log Activity</MudButton>
+
 @if (activities == null)
 {
     <MudStack AlignItems="AlignItems.Center" Justify="Justify.Center" Class="py-8">
@@ -194,6 +197,14 @@ else
     private string searchText = string.Empty;
     private string selectedActivityType = string.Empty;
     private readonly HashSet<Guid> selectedIds = new();
+
+    private async Task OpenQuickLogAsync()
+    {
+        var dialog = await DialogService.ShowAsync<QuickLogActivityDialog>("Quick Log Activity");
+        var result = await dialog.Result;
+        if (result is { Canceled: false })
+            await LoadActivitiesAsync();
+    }
 
     private void ToggleSelection(Guid id, bool selected)
     {

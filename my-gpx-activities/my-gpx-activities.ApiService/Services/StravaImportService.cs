@@ -88,12 +88,12 @@ public class StravaImportService : IStravaImportService
                     id, title, start_date_time, end_date_time, activity_type, 
                     distance_meters, elevation_gain_meters, elevation_loss_meters,
                     average_speed_ms, max_speed_ms, track_point_count,
-                    track_coordinates_json, track_data_json, created_at
+                    track_coordinates_json, track_data_json, created_at, source
                 ) VALUES (
                     @Id, @Title, @StartDateTime, @EndDateTime, @ActivityType,
                     @DistanceMeters, @ElevationGainMeters, 0,
                     @AverageSpeedMs, @MaxSpeedMs, @TrackPointCount,
-                    @TrackCoordinatesJson::jsonb, @TrackDataJson::jsonb, @CreatedAt
+                    @TrackCoordinatesJson::jsonb, @TrackDataJson::jsonb, @CreatedAt, 'Strava'
                 )
                 """, new
             {

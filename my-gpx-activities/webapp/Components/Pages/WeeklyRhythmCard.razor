@@ -1,0 +1,93 @@
+@using webapp.Services
+@inject WeeklyRhythmApiClient Client
+@inject IDialogService DialogService
+@inject IJSRuntime JS
+
+<MudCard Class="mb-4">
+    <MudCardHeader>
+        <CardHeaderContent>
+            <MudText Typo="Typo.h5">Weekly Rhythm</MudText>
+            @if (summary != null)
+            {
+                <MudText Typo="Typo.caption">@summary.WeekStart.ToString("MMM d") – @summary.WeekEnd.ToString("MMM d")</MudText>
+            }
+        </CardHeaderContent>
+        <CardHeaderActions><MudButton OnClick="EditGoalsAsync">Edit goals</MudButton></CardHeaderActions>
+    </MudCardHeader>
+    <MudCardContent>
+        @if (error != null)
+        {
+            <MudAlert Severity="Severity.Error">@error</MudAlert>
+            <MudButton Class="mt-2" OnClick="LoadAsync">Retry</MudButton>
+        }
+        else if (summary == null)
+        {
+            <MudProgressCircular Indeterminate="true" />
+        }
+        else
+        {
+            <div style="display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px" class="mb-3">
+                @foreach (var day in summary.Days)
+                {
+                    var isToday = day.Date == DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(utcOffsetMinutes));
+                    <MudPaper Class="@($"pa-1 text-center {(isToday ? "mud-theme-primary" : "")}")" Outlined="@(!isToday)">
+                        <MudText Typo="Typo.caption">@day.Date.ToString("ddd")</MudText>
+                        @if (day.ActivityCount == 0)
+                        {
+                            <MudIcon Icon="@Icons.Material.Outlined.Bedtime" Size="Size.Small" Title="Rest day" />
+                        }
+                        else
+                        {
+                            <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Size="Size.Small" Color="@(isToday ? Color.Inherit : Color.Success)" Title="@($"{day.ActivityCount} done")" />
+                            @if (day.ActivityCount > 1) { <MudText Typo="Typo.caption">×@day.ActivityCount</MudText> }
+                        }
+                    </MudPaper>
+                }
+            </div>
+            @if (summary.Goals.Count == 0)
+            {
+                <MudText>No weekly goals configured yet.</MudText>
+            }
+            @foreach (var progress in summary.Goals)
+            {
+                var pct = progress.Goal.TargetSessions > 0 ? Math.Min(100.0, 100.0 * progress.CompletedSessions / progress.Goal.TargetSessions) : 0;
+                <MudText>@progress.Goal.Name: @progress.CompletedSessions / @progress.Goal.TargetSessions@(pct >= 100 ? " ✓" : "")</MudText>
+                <MudProgressLinear Color="@(pct >= 100 ? Color.Success : Color.Primary)" Value="@pct" Class="mb-3" />
+            }
+            @if (summary.AverageSteps.HasValue)
+            {
+                <MudText Typo="Typo.body2">Average steps on recorded days: @summary.AverageSteps.Value.ToString("N0")</MudText>
+            }
+        }
+    </MudCardContent>
+</MudCard>
+
+@code {
+    private WeeklyRhythmApiClient.Summary? summary;
+    private string? error;
+
+    private int utcOffsetMinutes;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { utcOffsetMinutes = await JS.InvokeAsync<int>("getUtcOffsetMinutes"); }
+        catch (JSException) { }
+        catch (InvalidOperationException) { }
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        try { error = null; summary = await Client.GetSummaryAsync(utcOffsetMinutes); }
+        catch (HttpRequestException) { error = "Could not load weekly rhythm."; }
+    }
+
+    private async Task EditGoalsAsync()
+    {
+        var dialog = await DialogService.ShowAsync<WeeklyGoalEditorDialog>("Weekly goals");
+        await dialog.Result;
+        await LoadAsync();
+    }
+}
