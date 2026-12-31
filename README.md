@@ -42,12 +42,32 @@ A .NET 10 Aspire application for managing personal GPX files. Upload, view, and 
 
 ## Prerequisites
 
+- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (required for the PostgreSQL database)
+
+
+## Configuration
+
+With Docker Compose, all settings live in `docker-compose/.env` (copy it from [`docker-compose/.env.example`](docker-compose/.env.example); `.env` is gitignored).
+
+| `.env` variable | Container setting | Purpose |
+|---|---|---|
+| `APP_VERSION` | image tag | Docker Hub image version (default `latest`) |
+| `WEB_PORT`, `API_PORT` | published ports | Host ports for the web UI (8081) and API (8080) |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `ConnectionStrings__gpxactivities` | PostgreSQL database and credentials |
+| `INTERVALS_ICU_ATHLETE_ID`, `INTERVALS_ICU_API_KEY` | `IntervalsIcu__AthleteId`, `IntervalsIcu__ApiKey` | Optional Intervals.icu sync |
+| `INTERVALS_ICU_SYNC_INTERVAL_HOURS` | `IntervalsIcu__SyncIntervalHours` | Hours between background syncs (default 6) |
+
+Running from source (`dotnet run` with the Aspire AppHost) does not read `.env`; use user secrets as described below.
+
+### Intervals.icu
+
 Intervals.icu sync is optional. The API reads settings from
 `my-gpx-activities.ApiService/appsettings.json`; its `IntervalsIcu` section has
 blank `AthleteId` and `ApiKey` placeholders and a six-hour `SyncIntervalHours`
 default. Do not put a real API key in `appsettings.json` or commit it.
 
-For local development, store credentials as .NET user secrets from the repository root:
+When running from source, store credentials as .NET user secrets from the repository root:
 
 ```powershell
 dotnet user-secrets init --project my-gpx-activities\my-gpx-activities.ApiService
@@ -61,15 +81,26 @@ uses the same double-underscore names). With credentials configured, background
 sync runs immediately and then at the configured interval. It initially syncs
 30 days and then rechecks the previous seven days for late-arriving data.
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (required for the PostgreSQL database)
-
-
 ## Getting Started
 
-### Running Locally
+### Docker Compose (recommended)
 
-Requires .NET 10 and PostgreSQL (or use Docker Compose).
+Pre-built images are published to Docker Hub on every release. Run the full stack without a local .NET install:
+
+```bash
+git clone https://github.com/fboucher/my-gpx-activities
+cd my-gpx-activities/docker-compose
+cp .env.example .env     # edit .env: database password, optional Intervals.icu credentials, ports
+docker compose up -d
+```
+
+Web UI: **http://localhost:8081** | API: **http://localhost:8080** (change with `WEB_PORT` / `API_PORT` in `.env`).
+
+Files: [`docker-compose/compose.yaml`](docker-compose/compose.yaml) and [`docker-compose/.env.example`](docker-compose/.env.example). Set `APP_VERSION` in `.env` to a release tag (e.g., `0.5.0`) for reproducible deployments.
+
+### Running from source
+
+Requires the .NET 10 SDK and Docker (for PostgreSQL).
 
 ```bash
 # Clone and run
@@ -87,60 +118,6 @@ The application will be available at:
 
 > 💡 **API documentation** (Swagger UI) is available at the API service URL + `/swagger` when running in development mode.
 
-
-### Docker Compose
-
-Pre-built images are published to Docker Hub on every release. Run the full stack without a local .NET install:
-
-```bash
-# Save this as docker-compose.yml
-docker compose up
-```
-
-```yaml
-services:
-  db:
-    image: postgres:16
-    environment:
-      POSTGRES_DB: gpxactivities
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    volumes:
-      - gpxdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  api:
-    image: fboucher/my-gpx-activities-api:latest
-    ports:
-      - "8080:8080"
-    environment:
-      ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__gpxactivities: "Host=db;Database=gpxactivities;Username=postgres;Password=postgres"
-    depends_on:
-      db:
-        condition: service_healthy
-
-  webapp:
-    image: fboucher/my-gpx-activities-webapp:latest
-    ports:
-      - "8081:8080"
-    environment:
-      ASPNETCORE_URLS: http://+:8080
-      services__apiservice__http__0: http://api:8080
-    depends_on:
-      - api
-
-volumes:
-  gpxdata:
-```
-
-Web UI: **http://localhost:8081** | API: **http://localhost:8080**
-
-> Tip: Replace `latest` with a specific version tag (e.g., `0.2.0`) for reproducible deployments.
 
 ## Development
 

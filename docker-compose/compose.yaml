@@ -1,0 +1,44 @@
+# Run the published Docker Hub images:
+#   cp .env.example .env     # then edit .env
+#   docker compose up -d
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-gpxactivities}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - gpxdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-gpxactivities}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    image: fboucher/my-gpx-activities-api:${APP_VERSION:-latest}
+    ports:
+      - "${API_PORT:-8080}:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__gpxactivities: "Host=db;Database=${POSTGRES_DB:-gpxactivities};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-postgres}"
+      IntervalsIcu__AthleteId: ${INTERVALS_ICU_ATHLETE_ID:-}
+      IntervalsIcu__ApiKey: ${INTERVALS_ICU_API_KEY:-}
+      IntervalsIcu__SyncIntervalHours: ${INTERVALS_ICU_SYNC_INTERVAL_HOURS:-6}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  webapp:
+    image: fboucher/my-gpx-activities-webapp:${APP_VERSION:-latest}
+    ports:
+      - "${WEB_PORT:-8081}:8080"
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      services__apiservice__http__0: http://api:8080
+    depends_on:
+      - api
+
+volumes:
+  gpxdata:
