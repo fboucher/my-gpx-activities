@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="my-gpx-activities icon">
+  <title>my-gpx-activities</title>
+  <circle cx="60" cy="60" r="60" fill="#14213D"/>
+  <path d="M60 98C60 98 30 72 30 50A30 30 0 0 1 90 50C90 72 60 98 60 98Z" fill="none" stroke="#FF7A59" stroke-width="9" stroke-linejoin="round"/>
+  <path d="M43 52H53L59 36L67 66L72 52H80" fill="none" stroke="#FFF4EC" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
