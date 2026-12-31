@@ -90,7 +90,7 @@
         chartDirty = false;
         var records = trend?.Entries.Select(x => x.Wellness).ToList() ?? [];
         await JS.InvokeVoidAsync("renderWellnessCharts",
-            records.Select(x => x.Date.ToString("yyyy-MM-dd")).ToArray(),
+            records.Select(x => x.Date.ToString("MMM d")).ToArray(),
             records.Select(x => x.RestingHr).ToArray(),
             records.Select(x => x.Hrv).ToArray(),
             records.Select(x => x.SleepSeconds / 3600.0).ToArray());
@@ -100,5 +100,6 @@
     {
         try { await JS.InvokeVoidAsync("destroyWellnessCharts"); }
         catch (JSDisconnectedException) { }
+        catch (InvalidOperationException) { } // prerender: JS interop is not available yet
     }
 }
