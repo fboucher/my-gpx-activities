@@ -31,16 +31,20 @@
                 {
                     var isToday = day.Date == DateOnly.FromDateTime(DateTime.UtcNow.AddMinutes(utcOffsetMinutes));
                     <MudPaper Class="@($"pa-1 text-center {(isToday ? "mud-theme-primary" : "")}")" Outlined="@(!isToday)">
-                        <MudText Typo="Typo.caption">@day.Date.ToString("ddd")</MudText>
-                        @if (day.ActivityCount == 0)
-                        {
-                            <MudIcon Icon="@Icons.Material.Outlined.Bedtime" Size="Size.Small" Title="Rest day" />
-                        }
-                        else
-                        {
-                            <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Size="Size.Small" Color="@(isToday ? Color.Inherit : Color.Success)" Title="@($"{day.ActivityCount} done")" />
-                            @if (day.ActivityCount > 1) { <MudText Typo="Typo.caption">×@day.ActivityCount</MudText> }
-                        }
+                        <div style="display:flex; flex-direction:column; align-items:center; gap:2px">
+                            <MudText Typo="Typo.caption">@day.Date.ToString("ddd")</MudText>
+                            @if (day.ActivityCount == 0)
+                            {
+                                <MudIcon Icon="@Icons.Material.Outlined.Bedtime" Size="Size.Small" Title="Rest day" />
+                            }
+                            else
+                            {
+                                <span style="display:inline-flex; align-items:center; gap:2px">
+                                    <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Size="Size.Small" Color="@(isToday ? Color.Inherit : Color.Success)" Title="@($"{day.ActivityCount} done")" />
+                                    @if (day.ActivityCount > 1) { <MudText Typo="Typo.caption">×@day.ActivityCount</MudText> }
+                                </span>
+                            }
+                        </div>
                     </MudPaper>
                 }
             </div>
