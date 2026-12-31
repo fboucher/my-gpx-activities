@@ -3,6 +3,8 @@ using my_gpx_activities.ApiService.Services;
 
 namespace my_gpx_activities.Tests;
 
+[TestFixture]
+[Category("Unit")]
 public class WeightTrendTests
 {
     [Test]
