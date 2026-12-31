@@ -22,6 +22,24 @@ A .NET 10 Aspire application for managing personal GPX files. Upload, view, and 
 - Training Hub (`/training`): weekly rhythm goals with a Mon–Sun strip, weight trend with an optional target line, resting HR/HRV and sleep trends, and Intervals.icu sync
 - Database persistence with PostgreSQL
 
+## Screenshots
+
+| Home | Activities |
+|:---:|:---:|
+| ![Home](screenshots/home.png) | ![Activities](screenshots/activities.png) |
+
+| Activity Detail | Statistics |
+|:---:|:---:|
+| ![Activity Detail](screenshots/activity-detail.png) | ![Statistics](screenshots/statistics.png) |
+
+| Heat Map | Import |
+|:---:|:---:|
+| ![Heat Map](screenshots/heatmap.png) | ![Import](screenshots/import.png) |
+
+| Merge |
+|:---:|
+| ![Merge](screenshots/merge.png) |
+
 ## Prerequisites
 
 Intervals.icu sync is optional. The API reads settings from
