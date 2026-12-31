@@ -42,6 +42,25 @@ A .NET 10 Aspire application for managing personal GPX files. Upload, view, and 
 
 ## Prerequisites
 
+- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (required for the PostgreSQL database)
+
+
+## Configuration
+
+Copy [`.env.sample`](.env.sample) to `.env` to set the values used by the Docker Compose example below (database credentials and the optional Intervals.icu settings). `.env` is gitignored.
+
+| Variable (`.env`) | Container setting | Purpose |
+|---|---|---|
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `ConnectionStrings__gpxactivities` | PostgreSQL database and credentials |
+| `INTERVALS_ICU_ATHLETE_ID`, `INTERVALS_ICU_API_KEY` | `IntervalsIcu__AthleteId`, `IntervalsIcu__ApiKey` | Optional Intervals.icu sync |
+| `INTERVALS_ICU_SYNC_INTERVAL_HOURS` | `IntervalsIcu__SyncIntervalHours` | Hours between background syncs (default 6) |
+| (none) | `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional OpenTelemetry endpoint; add it to the `api`/`webapp` environment yourself |
+
+`dotnet run` with the Aspire AppHost does not read `.env`; use user secrets for local development as described below.
+
+### Intervals.icu
+
 Intervals.icu sync is optional. The API reads settings from
 `my-gpx-activities.ApiService/appsettings.json`; its `IntervalsIcu` section has
 blank `AthleteId` and `ApiKey` placeholders and a six-hour `SyncIntervalHours`
@@ -60,10 +79,6 @@ optionally `IntervalsIcu__SyncIntervalHours` as environment variables (Docker
 uses the same double-underscore names). With credentials configured, background
 sync runs immediately and then at the configured interval. It initially syncs
 30 days and then rechecks the previous seven days for late-arriving data.
-
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (required for the PostgreSQL database)
-
 
 ## Getting Started
 
@@ -102,13 +117,13 @@ services:
   db:
     image: postgres:16
     environment:
-      POSTGRES_DB: gpxactivities
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-gpxactivities}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     volumes:
       - gpxdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -119,7 +134,10 @@ services:
       - "8080:8080"
     environment:
       ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__gpxactivities: "Host=db;Database=gpxactivities;Username=postgres;Password=postgres"
+      ConnectionStrings__gpxactivities: "Host=db;Database=${POSTGRES_DB:-gpxactivities};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-postgres}"
+      IntervalsIcu__AthleteId: ${INTERVALS_ICU_ATHLETE_ID:-}
+      IntervalsIcu__ApiKey: ${INTERVALS_ICU_API_KEY:-}
+      IntervalsIcu__SyncIntervalHours: ${INTERVALS_ICU_SYNC_INTERVAL_HOURS:-6}
     depends_on:
       db:
         condition: service_healthy
