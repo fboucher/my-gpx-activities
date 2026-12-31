@@ -6,153 +6,106 @@
 
 [![CI](https://github.com/fboucher/my-gpx-activities/actions/workflows/ci.yml/badge.svg)](https://github.com/fboucher/my-gpx-activities/actions/workflows/ci.yml)
 [![Docker](https://github.com/fboucher/my-gpx-activities/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/fboucher/my-gpx-activities/actions/workflows/docker-publish.yml)
-[![Docker Beta](https://github.com/fboucher/my-gpx-activities/actions/workflows/docker-beta.yml/badge.svg)](https://github.com/fboucher/my-gpx-activities/actions/workflows/docker-beta.yml)
 [![Docker Hub](https://img.shields.io/docker/pulls/fboucher/my-gpx-activities-api?label=Docker%20Hub)](https://hub.docker.com/r/fboucher/my-gpx-activities-api)
 
 ![.NET](https://img.shields.io/badge/10.0-512BD4?logo=dotnet&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white) ![MudBlazor](https://img.shields.io/badge/MudBlazor-UI-594AE2) ![Aspire](https://img.shields.io/badge/Aspire-17.0.0-512BD4?logo=dotnet&logoColor=white) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
 
-A .NET 10 Aspire application for managing personal GPX files. Upload, view, and analyze GPS activity data with interactive maps.
-
-> **Note:** This project was built with heavy AI assistance. The author knows how to code but embraced AI-assisted development throughout. The code is production-ready and follows modern .NET best practices.
-
+A self-hosted home for your GPS activities and training. Import GPX and FIT files, browse your routes on maps, and follow your weekly goals, weight, sleep and heart rate trends in one place.
 
 ## Features
 
-- Upload GPX files for GPS activities
-- Quick-log activities without GPS from My Activities (start time is entered in UTC)
-- View activity details and analytics  
-- Interactive maps showing routes
-- Heart rate and cadence data support with FIT file merging
-- Training Hub (`/training`): weekly rhythm goals with a Mon–Sun strip, weight trend with an optional target line, resting HR/HRV and sleep trends, and Intervals.icu sync
-- Database persistence with PostgreSQL
+- Import GPX and FIT files, or quick-log a workout that has no GPS track
+- Activity details with route map, elevation, speed, heart rate and cadence
+- Merge activities, and combine GPX tracks with FIT heart rate and cadence data
+- Weather conditions and personal records for each activity
+- Heat map of all your outdoor routes
+- Statistics: streaks, monthly activity, yearly recap and sport breakdown
+- Training Hub: weekly goals from Monday to Sunday, weight trend with a target line, resting heart rate, HRV and sleep
+- Optional [Intervals.icu](https://intervals.icu) sync for activities and wellness data
 
 ## Screenshots
 
-| Home | Activities |
+| Home | Training Hub |
 |:---:|:---:|
-| ![Home](screenshots/home.png) | ![Activities](screenshots/activities.png) |
+| ![Home](screenshots/home.png) | ![Training Hub](screenshots/training.png) |
 
-| Activity Detail | Statistics |
+| Activities | Activity Detail |
 |:---:|:---:|
-| ![Activity Detail](screenshots/activity-detail.png) | ![Statistics](screenshots/statistics.png) |
+| ![Activities](screenshots/activities.png) | ![Activity Detail](screenshots/activity-detail.png) |
 
-| Heat Map | Import |
+| Statistics | Heat Map |
 |:---:|:---:|
-| ![Heat Map](screenshots/heatmap.png) | ![Import](screenshots/import.png) |
+| ![Statistics](screenshots/statistics.png) | ![Heat Map](screenshots/heatmap.png) |
 
-| Merge |
-|:---:|
-| ![Merge](screenshots/merge.png) |
-
-## Prerequisites
-
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (required for the PostgreSQL database)
-
-
-## Configuration
-
-With Docker Compose, all settings live in `docker-compose/.env` (copy it from [`docker-compose/.env.example`](docker-compose/.env.example); `.env` is gitignored).
-
-| `.env` variable | Container setting | Purpose |
-|---|---|---|
-| `APP_VERSION` | image tag | Docker Hub image version (default `latest`) |
-| `WEB_PORT`, `API_PORT` | published ports | Host ports for the web UI (8081) and API (8080) |
-| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `ConnectionStrings__gpxactivities` | PostgreSQL database and credentials |
-| `INTERVALS_ICU_ATHLETE_ID`, `INTERVALS_ICU_API_KEY` | `IntervalsIcu__AthleteId`, `IntervalsIcu__ApiKey` | Optional Intervals.icu sync |
-| `INTERVALS_ICU_SYNC_INTERVAL_HOURS` | `IntervalsIcu__SyncIntervalHours` | Hours between background syncs (default 6) |
-
-Running from source (`dotnet run` with the Aspire AppHost) does not read `.env`; use user secrets as described below.
-
-### Intervals.icu
-
-Intervals.icu sync is optional. The API reads settings from
-`my-gpx-activities.ApiService/appsettings.json`; its `IntervalsIcu` section has
-blank `AthleteId` and `ApiKey` placeholders and a six-hour `SyncIntervalHours`
-default. Do not put a real API key in `appsettings.json` or commit it.
-
-When running from source, store credentials as .NET user secrets from the repository root:
-
-```powershell
-dotnet user-secrets init --project my-gpx-activities\my-gpx-activities.ApiService
-dotnet user-secrets set "IntervalsIcu:AthleteId" "<your-athlete-id>" --project my-gpx-activities\my-gpx-activities.ApiService
-dotnet user-secrets set "IntervalsIcu:ApiKey" "<your-api-key>" --project my-gpx-activities\my-gpx-activities.ApiService
-```
-
-Alternatively, set `IntervalsIcu__AthleteId`, `IntervalsIcu__ApiKey`, and
-optionally `IntervalsIcu__SyncIntervalHours` as environment variables (Docker
-uses the same double-underscore names). With credentials configured, background
-sync runs immediately and then at the configured interval. It initially syncs
-30 days and then rechecks the previous seven days for late-arriving data.
+| Import | Merge |
+|:---:|:---:|
+| ![Import](screenshots/import.png) | ![Merge](screenshots/merge.png) |
 
 ## Getting Started
 
-### Docker Compose (recommended)
-
-Pre-built images are published to Docker Hub on every release. Run the full stack without a local .NET install:
+Pre-built images are published to Docker Hub with every release. All you need is Docker.
 
 ```bash
 git clone https://github.com/fboucher/my-gpx-activities
 cd my-gpx-activities/docker-compose
-cp .env.example .env     # edit .env: database password, optional Intervals.icu credentials, ports
+cp .env.example .env     # then edit .env
 docker compose up -d
 ```
 
-Web UI: **http://localhost:8081** | API: **http://localhost:8080** (change with `WEB_PORT` / `API_PORT` in `.env`).
+Open the web UI at **http://localhost:8081**. The API listens on **http://localhost:8080**.
 
-Files: [`docker-compose/compose.yaml`](docker-compose/compose.yaml) and [`docker-compose/.env.example`](docker-compose/.env.example). Set `APP_VERSION` in `.env` to a release tag (e.g., `0.5.0`) for reproducible deployments.
+The setup lives in [`docker-compose/compose.yaml`](docker-compose/compose.yaml) and [`docker-compose/.env.example`](docker-compose/.env.example).
 
-### Running from source
+## Configuration
 
-Requires the .NET 10 SDK and Docker (for PostgreSQL).
+Settings go in `docker-compose/.env` (gitignored). Every variable has a default, so the stack also starts without a `.env`.
 
-```bash
-# Clone and run
-git clone https://github.com/fboucher/my-gpx-activities
-cd my-gpx-activities
+| Variable | Purpose | Default |
+|---|---|---|
+| `APP_VERSION` | Docker Hub image tag. Use a release such as `0.5.1` to pin a version | `latest` |
+| `WEB_PORT`, `API_PORT` | Host ports for the web UI and the API | `8081`, `8080` |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Database name and credentials. Change the password | `gpxactivities`, `postgres`, `postgres` |
+| `INTERVALS_ICU_ATHLETE_ID`, `INTERVALS_ICU_API_KEY` | Intervals.icu credentials. Leave empty to turn sync off | empty |
+| `INTERVALS_ICU_SYNC_INTERVAL_HOURS` | Hours between background syncs | `6` |
 
-# Run the full application with Aspire (includes PostgreSQL)
-dotnet run --project my-gpx-activities.AppHost
-```
+### Intervals.icu sync
 
-The application will be available at:
-- **Web UI:** https://localhost:15888 (or similar)
-- **API:** https://localhost:15889 (or similar)
-- **pgAdmin:** https://localhost:15890 (or similar)
-
-> 💡 **API documentation** (Swagger UI) is available at the API service URL + `/swagger` when running in development mode.
-
+Sync is optional. Find your athlete ID and API key in Intervals.icu under Settings, Developer Settings. Once both are set, the app syncs on start and then every `INTERVALS_ICU_SYNC_INTERVAL_HOURS` hours. The first run pulls the last 30 days. Later runs recheck the previous 7 days to catch late data. You can also sync on demand, with a custom date range, from the Training Hub.
 
 ## Development
 
-This project uses:
-- **.NET 10** with Aspire for orchestration
-- **Blazor Server** + **MudBlazor** for the UI
-- **PostgreSQL** for persistence
-- **NUnit** for testing
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Docker](https://www.docker.com/products/docker-desktop/), which runs PostgreSQL.
 
-See [AGENTS.md](AGENTS.md) for:
-- Build, lint, and test commands
-- Code style and naming conventions  
-- Architecture patterns and best practices
-- Team structure and responsibilities
+```bash
+git clone https://github.com/fboucher/my-gpx-activities
+cd my-gpx-activities/my-gpx-activities
+dotnet run --project my-gpx-activities.AppHost
+```
+
+[Aspire](https://aspire.dev) starts PostgreSQL, pgAdmin, the API and the web app. Its dashboard, whose URL is printed in the console, links to each of them. In development the API serves Swagger UI at `/swagger`.
+
+Run the tests with `dotnet test`. The integration tests start their own PostgreSQL container.
+
+The `.env` file is not used when running from source. Store the Intervals.icu credentials as user secrets instead:
+
+```powershell
+dotnet user-secrets init --project my-gpx-activities.ApiService
+dotnet user-secrets set "IntervalsIcu:AthleteId" "<your-athlete-id>" --project my-gpx-activities.ApiService
+dotnet user-secrets set "IntervalsIcu:ApiKey" "<your-api-key>" --project my-gpx-activities.ApiService
+```
+
+The stack is .NET 10 with Aspire, Blazor Server with MudBlazor, PostgreSQL and NUnit. Build commands and code conventions are in [AGENTS.md](AGENTS.md).
 
 ## Roadmap
 
-The best place to see what's planned, in progress, or up for discussion is the [issue tracker](../../issues). Feel free to open an issue if you have a feature request or idea — contributions are always welcome.
+Planned work and ideas live in the [issue tracker](../../issues).
 
 ## Contributing
 
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for:
-- How to fork and branch
-- Pull request process
-- Code review expectations
-- Code style guidelines
-
-Read [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community guidelines.
+Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Everyone is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.
+MIT, see [LICENSE](LICENSE).
