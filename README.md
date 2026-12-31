@@ -1,4 +1,8 @@
-# My GPX Activities
+<div align="center">
+  <img src="media/logo.svg" alt="my-gpx-activities logo" width="140" />
+
+
+<h1 align="center">My GPX Activities</h1>
 
 [![CI](https://github.com/fboucher/my-gpx-activities/actions/workflows/ci.yml/badge.svg)](https://github.com/fboucher/my-gpx-activities/actions/workflows/ci.yml)
 [![Docker](https://github.com/fboucher/my-gpx-activities/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/fboucher/my-gpx-activities/actions/workflows/docker-publish.yml)
@@ -6,6 +10,8 @@
 [![Docker Hub](https://img.shields.io/docker/pulls/fboucher/my-gpx-activities-api?label=Docker%20Hub)](https://hub.docker.com/r/fboucher/my-gpx-activities-api)
 
 ![.NET](https://img.shields.io/badge/10.0-512BD4?logo=dotnet&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white) ![MudBlazor](https://img.shields.io/badge/MudBlazor-UI-594AE2) ![Aspire](https://img.shields.io/badge/Aspire-17.0.0-512BD4?logo=dotnet&logoColor=white) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+</div>
 
 A .NET 10 Aspire application for managing personal GPX files. Upload, view, and analyze GPS activity data with interactive maps.
 
